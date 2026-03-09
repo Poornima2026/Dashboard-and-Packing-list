@@ -69,8 +69,16 @@ git push -u origin main
 ### If GitHub has different history - merge first
 ```bash
 git pull origin main --allow-unrelated-histories
-# Resolve any conflicts, then:
+# Resolve any conflicts in editor, then:
+git add .
+git commit -m "Merge remote main"
 git push origin main
+```
+
+### If you want to replace GitHub with your local (use carefully)
+```bash
+git push origin main --force
+# WARNING: This overwrites GitHub. Only use if GitHub has old/wrong content.
 ```
 
 ---
