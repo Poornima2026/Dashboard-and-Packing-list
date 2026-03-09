@@ -1,0 +1,12 @@
+
+fastapi
+uvicorn
+pymysql
+pandas
+openpyxl
+python-dotenv
+xlsxwriter
+sqlalchemy
+passlib
+bcrypt
+PyJWT
