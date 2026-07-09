@@ -12,41 +12,31 @@ const PackingListModule = ({ preSelectedType = null, preSelectedDepartment = nul
   const [selectedDepartment, setSelectedDepartment] = useState(preSelectedDepartment);
   const [selectedFormType, setSelectedFormType] = useState(null);
 
-  // If both type and department are pre-selected, go to form type selection for Export PFL
   useEffect(() => {
-    if (preSelectedType && preSelectedDepartment) {
+    if (preSelectedType) {
       setSelectedType(preSelectedType);
-      setSelectedDepartment(preSelectedDepartment);
-      // For Export PFL, show form type selection, otherwise go directly to form
-      if (preSelectedType === 'Export' && preSelectedDepartment === 'PFL') {
+      if (preSelectedType === 'Export') {
         setStep(STEPS.FORM_TYPE_SELECTION);
       } else {
         setStep(STEPS.FORM_ENTRY);
       }
-    } else if (preSelectedType) {
-      setSelectedType(preSelectedType);
-      setStep(STEPS.DEPARTMENT_SELECTION);
     }
-  }, [preSelectedType, preSelectedDepartment]);
+  }, [preSelectedType]);
 
-  // Handle type selection
   const handleTypeSelect = (type) => {
     setSelectedType(type);
-    setStep(STEPS.DEPARTMENT_SELECTION);
-  };
-
-  // Handle department selection
-  const handleDepartmentSelect = (dept) => {
-    setSelectedDepartment(dept);
-    // For Export PFL, show form type selection, otherwise go directly to form
-    if (selectedType === 'Export' && dept === 'PFL') {
+    if (type === 'Export') {
       setStep(STEPS.FORM_TYPE_SELECTION);
     } else {
-      setStep(STEPS.FORM_ENTRY);
+      setStep(STEPS.DEPARTMENT_SELECTION);
     }
   };
 
-  // Handle form type selection
+  const handleDepartmentSelect = (dept) => {
+    setSelectedDepartment(dept);
+    setStep(STEPS.FORM_ENTRY);
+  };
+
   const handleFormTypeSelect = (formType) => {
     setSelectedFormType(formType);
     if (formType === 'Creating Packing List') {
@@ -56,39 +46,37 @@ const PackingListModule = ({ preSelectedType = null, preSelectedDepartment = nul
     }
   };
 
-  // Go back to previous step
   const handleBack = () => {
     if (step === STEPS.DEPARTMENT_SELECTION) {
       setSelectedType(null);
       setStep(STEPS.TYPE_SELECTION);
     } else if (step === STEPS.FORM_TYPE_SELECTION) {
-      setSelectedDepartment(null);
-      setStep(STEPS.DEPARTMENT_SELECTION);
-    } else if (step === STEPS.FORM_ENTRY || step === STEPS.PACKING_LIST_CREATION) {
-      // If we're in form entry or packing list creation and it's Export PFL, go back to form type selection
-      if (selectedType === 'Export' && selectedDepartment === 'PFL') {
-        setSelectedFormType(null);
-        setStep(STEPS.FORM_TYPE_SELECTION);
-      } else {
-        setSelectedDepartment(null);
-        setStep(STEPS.DEPARTMENT_SELECTION);
+      if (preSelectedType) {
+        return;
       }
+      setSelectedType(null);
+      setStep(STEPS.TYPE_SELECTION);
+    } else if (step === STEPS.FORM_ENTRY || step === STEPS.PACKING_LIST_CREATION) {
+      setSelectedFormType(null);
+      setStep(STEPS.FORM_TYPE_SELECTION);
     }
   };
 
-  // Reset to initial state
   const handleReset = () => {
-    setStep(STEPS.TYPE_SELECTION);
-    setSelectedType(null);
-    setSelectedDepartment(null);
+    if (preSelectedType) {
+      setStep(preSelectedType === 'Export' ? STEPS.FORM_TYPE_SELECTION : STEPS.FORM_ENTRY);
+    } else {
+      setStep(STEPS.TYPE_SELECTION);
+    }
+    setSelectedType(preSelectedType);
+    setSelectedDepartment(preSelectedDepartment);
     setSelectedFormType(null);
   };
 
-  // Render current step
   switch (step) {
     case STEPS.TYPE_SELECTION:
       return <TypeSelection onSelect={handleTypeSelect} />;
-    
+
     case STEPS.DEPARTMENT_SELECTION:
       return (
         <DepartmentSelection
@@ -97,7 +85,7 @@ const PackingListModule = ({ preSelectedType = null, preSelectedDepartment = nul
           onBack={handleBack}
         />
       );
-    
+
     case STEPS.FORM_TYPE_SELECTION:
       return (
         <ExportPFLFormSelection
@@ -105,7 +93,7 @@ const PackingListModule = ({ preSelectedType = null, preSelectedDepartment = nul
           onBack={handleBack}
         />
       );
-    
+
     case STEPS.FORM_ENTRY:
       return (
         <PackingListFormEntry
@@ -117,7 +105,7 @@ const PackingListModule = ({ preSelectedType = null, preSelectedDepartment = nul
           onSuccess={handleReset}
         />
       );
-    
+
     case STEPS.PACKING_LIST_CREATION:
       return (
         <PackingListCreationForm
@@ -128,7 +116,7 @@ const PackingListModule = ({ preSelectedType = null, preSelectedDepartment = nul
           onSuccess={handleReset}
         />
       );
-    
+
     default:
       return <TypeSelection onSelect={handleTypeSelect} />;
   }

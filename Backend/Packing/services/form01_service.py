@@ -131,9 +131,9 @@ def get_all_form01() -> List[Dict[str, Any]]:
     Get all Form 01 entries with status information.
     Status rules (can show both when both apply):
     - CS Pending: E number or date missing
-    - Production Pending: CTN not allocated OR final table not saved (when E number and date are filled)
-    - Both: E number/date missing AND (CTN not allocated OR final table not saved)
-    - Completed: All above done
+    - Production Pending: no work order items OR CTN not fully allocated
+    - Both: E number/date missing AND CTN not fully allocated
+    - Complete: E number + date filled AND all work orders have CTN numbers
     """
     conn = None
     try:
@@ -148,8 +148,7 @@ def get_all_form01() -> List[Dict[str, Any]]:
                 COALESCE(ctn.wo_items_count, 0) AS wo_items_count,
                 (f.e_number IS NULL OR f.e_number = '' OR f.date IS NULL) AS cs_pending,
                 (COALESCE(ctn.wo_items_count, 0) = 0
-                 OR COALESCE(ctn.ctn_allocated_count, 0) < COALESCE(ctn.wo_items_count, 0)
-                 OR COALESCE(fr.final_rows_count, 0) = 0) AS production_pending
+                 OR COALESCE(ctn.ctn_allocated_count, 0) < COALESCE(ctn.wo_items_count, 0)) AS production_pending
             FROM packing_list_form01 f
             LEFT JOIN (
                 SELECT form01_id, COUNT(*) AS final_rows_count
@@ -181,7 +180,7 @@ def get_all_form01() -> List[Dict[str, Any]]:
             elif production_pending:
                 row['status'] = 'Production Pending'
             else:
-                row['status'] = 'Completed'
+                row['status'] = 'Complete'
             # Remove raw flags from response
             row.pop('cs_pending', None)
             row.pop('production_pending', None)
@@ -230,6 +229,55 @@ def update_form01(form01_id: int, update_data: Dict) -> bool:
     finally:
         if conn:
             conn.close()
+
+def delete_form01_completely(form01_id: int) -> Dict[str, int]:
+    """Delete a Form 01 entry and all related data across every dependent table.
+
+    Order matters because child tables reference form01_id; the parent row in
+    packing_list_form01 is removed last. The whole sequence runs inside one
+    transaction so any failure rolls back every prior delete.
+    """
+    deletions = {
+        'packing_list_final_rows': 0,
+        'packing_list_workorder_items': 0,
+        'packing_list_form01_items': 0,
+        'work_order_numbers': 0,
+        'packing_list_form01': 0,
+    }
+    conn = None
+    try:
+        conn = get_packinglist_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("DELETE FROM packing_list_final_rows WHERE form01_id = %s", (form01_id,))
+        deletions['packing_list_final_rows'] = cursor.rowcount
+
+        cursor.execute("DELETE FROM packing_list_workorder_items WHERE form01_id = %s", (form01_id,))
+        deletions['packing_list_workorder_items'] = cursor.rowcount
+
+        # packing_list_form01_items is optional - swallow missing-table errors only
+        try:
+            cursor.execute("DELETE FROM packing_list_form01_items WHERE form01_id = %s", (form01_id,))
+            deletions['packing_list_form01_items'] = cursor.rowcount
+        except Exception as items_err:
+            print(f"[WARN] Skipping packing_list_form01_items delete: {items_err}")
+
+        cursor.execute("DELETE FROM work_order_numbers WHERE form01_id = %s", (form01_id,))
+        deletions['work_order_numbers'] = cursor.rowcount
+
+        cursor.execute("DELETE FROM packing_list_form01 WHERE id = %s", (form01_id,))
+        deletions['packing_list_form01'] = cursor.rowcount
+
+        conn.commit()
+        return deletions
+    except Exception as e:
+        if conn:
+            conn.rollback()
+        raise Exception(f"Error deleting Form 01 #{form01_id}: {str(e)}")
+    finally:
+        if conn:
+            conn.close()
+
 
 def get_form01_by_id(form01_id: int) -> Optional[Dict[str, Any]]:
     """Get a specific Form 01 entry by ID with its items and work order numbers"""

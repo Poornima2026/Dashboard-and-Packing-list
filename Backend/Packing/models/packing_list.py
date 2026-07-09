@@ -11,6 +11,7 @@ class PackingListItem(BaseModel):
     # Inner Box Details
     inner_box_size: Optional[str] = None
     inner_box_dimension: Optional[str] = None
+    inner_packing_method: Optional[str] = None  # Heatseal: 'Box' or 'Rolls'
     qty_per_inner_box: Optional[int] = None
     max_qty_per_inner_box: Optional[int] = None
     # Outer Box Details
@@ -31,11 +32,12 @@ class PackingListCreate(BaseModel):
     created_by: Optional[str] = None
 
 class ExportPFLRequest(BaseModel):
-    """Model for Export PFL packing list request"""
+    """Model for Export packing list master data request"""
     form_type: str  # "Master Data", "Test 01", "Test 03"
     customer_id: Optional[int] = None  # ID from customers table
     customer_name: str
     reference_no: str
+    department: str = "PFL"  # PFL, HT, THERMAL, RFID, OFFSET
     items: List[PackingListItem]
     remarks: Optional[str] = None
     created_by: Optional[str] = None

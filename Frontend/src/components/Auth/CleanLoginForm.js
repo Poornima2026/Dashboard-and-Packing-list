@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { API_ENDPOINTS } from '../../config/api';
+import { PORTAL_COLORS, portalPageStyle } from '../../styles/portalTheme';
 
 const CleanLoginForm = ({ onLoginSuccess, onSwitchToRegister }) => {
   const navigate = useNavigate();
@@ -9,7 +10,7 @@ const CleanLoginForm = ({ onLoginSuccess, onSwitchToRegister }) => {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [formData, setFormData] = useState({
-    email: '',  // Email is used as username in visitorpass.users table
+    email: '',
     password: ''
   });
 
@@ -25,11 +26,10 @@ const CleanLoginForm = ({ onLoginSuccess, onSwitchToRegister }) => {
     e.preventDefault();
     setLoading(true);
     setErrorMessage('');
-    
+
     try {
-      const response = await axios.post(API_ENDPOINTS.LOGIN, formData);  // Use unified LOGIN endpoint
-      
-      // Backend returns: { access_token, token_type, user }
+      const response = await axios.post(API_ENDPOINTS.LOGIN, formData);
+
       if (response.data && response.data.access_token) {
         localStorage.setItem('token', response.data.access_token);
         localStorage.setItem('user', JSON.stringify(response.data.user));
@@ -56,329 +56,298 @@ const CleanLoginForm = ({ onLoginSuccess, onSwitchToRegister }) => {
     }
   };
 
+  const inputStyle = {
+    width: '100%',
+    padding: '12px 12px 12px 40px',
+    border: `1px solid ${PORTAL_COLORS.border}`,
+    borderRadius: '8px',
+    fontSize: '15px',
+    outline: 'none',
+    transition: 'border-color 0.2s, box-shadow 0.2s',
+    boxSizing: 'border-box',
+    background: PORTAL_COLORS.surface,
+    color: PORTAL_COLORS.textPrimary,
+  };
+
+  const handleInputFocus = (e) => {
+    e.target.style.borderColor = PORTAL_COLORS.borderFocus;
+    e.target.style.boxShadow = '0 0 0 3px rgba(21, 101, 192, 0.12)';
+  };
+
+  const handleInputBlur = (e) => {
+    e.target.style.borderColor = PORTAL_COLORS.border;
+    e.target.style.boxShadow = 'none';
+  };
+
   return (
     <div style={{
-      minHeight: '100vh',
-      background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+      ...portalPageStyle,
       display: 'flex',
+      flexDirection: 'column',
       alignItems: 'center',
       justifyContent: 'center',
-      padding: '20px',
-      fontFamily: 'Inter, system-ui, sans-serif'
+      padding: '24px',
     }}>
       <div style={{
         width: '100%',
-        maxWidth: '400px',
-        background: 'white',
-        borderRadius: '20px',
-        boxShadow: '0 20px 40px rgba(0,0,0,0.1)',
-        padding: '40px',
-        border: '1px solid rgba(255,255,255,0.2)'
+        maxWidth: '420px',
+        background: PORTAL_COLORS.surface,
+        borderRadius: '12px',
+        boxShadow: PORTAL_COLORS.shadow,
+        border: `1px solid ${PORTAL_COLORS.border}`,
+        overflow: 'hidden',
       }}>
-        {/* Header */}
-        <div style={{ textAlign: 'center', marginBottom: '30px' }}>
+        <div style={{
+          background: PORTAL_COLORS.headerBg,
+          padding: '28px 32px 24px',
+          textAlign: 'center',
+        }}>
           <div style={{
-            width: '60px',
-            height: '60px',
-            background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-            borderRadius: '15px',
-            margin: '0 auto 20px',
+            width: '52px',
+            height: '52px',
+            background: PORTAL_COLORS.primary,
+            borderRadius: '10px',
+            margin: '0 auto 16px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            boxShadow: '0 10px 20px rgba(102, 126, 234, 0.3)'
           }}>
-            <svg width="24" height="24" fill="white" viewBox="0 0 24 24">
+            <svg width="26" height="26" fill="white" viewBox="0 0 24 24">
               <path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/>
             </svg>
           </div>
           <h1 style={{
-            fontSize: '28px',
-            fontWeight: '700',
-            color: '#1f2937',
-            margin: '0 0 8px 0'
+            fontSize: '24px',
+            fontWeight: '600',
+            color: '#FFFFFF',
+            margin: '0 0 6px 0',
+            letterSpacing: '-0.02em',
           }}>
-            Welcome Back
+            Dashboard Portal
           </h1>
           <p style={{
-            color: '#6b7280',
-            margin: '0 0 12px 0',
-            fontSize: '16px'
+            color: 'rgba(255,255,255,0.75)',
+            margin: 0,
+            fontSize: '14px',
           }}>
-            Sign in to your Dashboard Portal
+            Sign in to continue
           </p>
+        </div>
+
+        <div style={{ padding: '32px' }}>
           <div style={{
             display: 'flex',
             gap: '8px',
             justifyContent: 'center',
-            flexWrap: 'wrap',
-            marginTop: '8px'
+            marginBottom: '24px',
           }}>
             <span style={{
-              background: '#e0e7ff',
-              color: '#4338ca',
+              background: PORTAL_COLORS.primaryLight,
+              color: PORTAL_COLORS.primary,
               padding: '4px 12px',
-              borderRadius: '12px',
+              borderRadius: '6px',
               fontSize: '12px',
-              fontWeight: '600'
+              fontWeight: '600',
+              border: `1px solid ${PORTAL_COLORS.primaryMuted}`,
             }}>
-              📊 Reporting
+              Reporting
             </span>
             <span style={{
-              background: '#dcfce7',
-              color: '#166534',
+              background: PORTAL_COLORS.primaryLight,
+              color: PORTAL_COLORS.primary,
               padding: '4px 12px',
-              borderRadius: '12px',
+              borderRadius: '6px',
               fontSize: '12px',
-              fontWeight: '600'
+              fontWeight: '600',
+              border: `1px solid ${PORTAL_COLORS.primaryMuted}`,
             }}>
-              📦 Packing
+              Packing List
             </span>
           </div>
-        </div>
 
-        {/* Form */}
-        <form onSubmit={handleLogin} style={{ marginBottom: '20px' }}>
-          {/* Email Field */}
-          <div style={{ marginBottom: '20px' }}>
-            <label style={{
-              display: 'block',
-              fontSize: '14px',
-              fontWeight: '600',
-              color: '#374151',
-              marginBottom: '8px'
-            }}>
-              Email Address
-            </label>
-            <div style={{ position: 'relative' }}>
-              <svg style={{
-                position: 'absolute',
-                left: '12px',
-                top: '50%',
-                transform: 'translateY(-50%)',
-                width: '16px',
-                height: '16px',
-                color: '#9ca3af'
-              }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 12a4 4 0 10-8 0 4 4 0 008 0zm0 0v1.5a2.5 2.5 0 005 0V12a9 9 0 10-9 9m4.5-1.206a8.959 8.959 0 01-4.5 1.207" />
-              </svg>
-              <input
-                type="email"
-                name="email"
-                required
-                value={formData.email}
-                onChange={handleInputChange}
-                placeholder="Enter your email address"
-                style={{
-                  width: '100%',
-                  padding: '12px 12px 12px 40px',
-                  border: '2px solid #e5e7eb',
-                  borderRadius: '12px',
-                  fontSize: '16px',
-                  outline: 'none',
-                  transition: 'all 0.2s',
-                  boxSizing: 'border-box'
-                }}
-                onFocus={(e) => {
-                  e.target.style.borderColor = '#667eea';
-                  e.target.style.boxShadow = '0 0 0 3px rgba(102, 126, 234, 0.1)';
-                }}
-                onBlur={(e) => {
-                  e.target.style.borderColor = '#e5e7eb';
-                  e.target.style.boxShadow = 'none';
-                }}
-              />
-            </div>
-          </div>
-
-          {/* Password Field */}
-          <div style={{ marginBottom: '20px' }}>
-            <label style={{
-              display: 'block',
-              fontSize: '14px',
-              fontWeight: '600',
-              color: '#374151',
-              marginBottom: '8px'
-            }}>
-              Password
-            </label>
-            <div style={{ position: 'relative' }}>
-              <svg style={{
-                position: 'absolute',
-                left: '12px',
-                top: '50%',
-                transform: 'translateY(-50%)',
-                width: '16px',
-                height: '16px',
-                color: '#9ca3af'
-              }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-              </svg>
-              <input
-                type="password"
-                name="password"
-                required
-                value={formData.password}
-                onChange={handleInputChange}
-                placeholder="Enter your password"
-                style={{
-                  width: '100%',
-                  padding: '12px 12px 12px 40px',
-                  border: '2px solid #e5e7eb',
-                  borderRadius: '12px',
-                  fontSize: '16px',
-                  outline: 'none',
-                  transition: 'all 0.2s',
-                  boxSizing: 'border-box'
-                }}
-                onFocus={(e) => {
-                  e.target.style.borderColor = '#667eea';
-                  e.target.style.boxShadow = '0 0 0 3px rgba(102, 126, 234, 0.1)';
-                }}
-                onBlur={(e) => {
-                  e.target.style.borderColor = '#e5e7eb';
-                  e.target.style.boxShadow = 'none';
-                }}
-              />
-            </div>
-          </div>
-
-          {/* Error Message */}
-          {errorMessage && (
-            <div style={{
-              background: '#fef2f2',
-              border: '1px solid #fecaca',
-              borderRadius: '8px',
-              padding: '12px',
-              marginBottom: '20px',
-              color: '#dc2626',
-              fontSize: '14px'
-            }}>
-              {errorMessage}
-            </div>
-          )}
-
-          {/* Login Button */}
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              width: '100%',
-              padding: '14px',
-              background: loading ? '#9ca3af' : 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-              color: 'white',
-              border: 'none',
-              borderRadius: '12px',
-              fontSize: '16px',
-              fontWeight: '600',
-              cursor: loading ? 'not-allowed' : 'pointer',
-              transition: 'all 0.2s',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '8px'
-            }}
-            onMouseEnter={(e) => {
-              if (!loading) {
-                e.target.style.transform = 'translateY(-1px)';
-                e.target.style.boxShadow = '0 10px 20px rgba(102, 126, 234, 0.3)';
-              }
-            }}
-            onMouseLeave={(e) => {
-              if (!loading) {
-                e.target.style.transform = 'translateY(0)';
-                e.target.style.boxShadow = 'none';
-              }
-            }}
-          >
-            {loading ? (
-              <>
-                <div style={{
+          <form onSubmit={handleLogin}>
+            <div style={{ marginBottom: '18px' }}>
+              <label style={{
+                display: 'block',
+                fontSize: '13px',
+                fontWeight: '600',
+                color: PORTAL_COLORS.textPrimary,
+                marginBottom: '6px',
+              }}>
+                Email Address
+              </label>
+              <div style={{ position: 'relative' }}>
+                <svg style={{
+                  position: 'absolute',
+                  left: '12px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
                   width: '16px',
                   height: '16px',
-                  border: '2px solid transparent',
-                  borderTop: '2px solid white',
-                  borderRadius: '50%',
-                  animation: 'spin 1s linear infinite'
-                }}></div>
-                Signing In...
-              </>
-            ) : (
-              <>
-                <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1" />
+                  color: PORTAL_COLORS.textMuted,
+                }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 12a4 4 0 10-8 0 4 4 0 008 0zm0 0v1.5a2.5 2.5 0 005 0V12a9 9 0 10-9 9m4.5-1.206a8.959 8.959 0 01-4.5 1.207" />
                 </svg>
-                Sign In
-              </>
+                <input
+                  type="email"
+                  name="email"
+                  required
+                  value={formData.email}
+                  onChange={handleInputChange}
+                  placeholder="Enter your email address"
+                  style={inputStyle}
+                  onFocus={handleInputFocus}
+                  onBlur={handleInputBlur}
+                />
+              </div>
+            </div>
+
+            <div style={{ marginBottom: '20px' }}>
+              <label style={{
+                display: 'block',
+                fontSize: '13px',
+                fontWeight: '600',
+                color: PORTAL_COLORS.textPrimary,
+                marginBottom: '6px',
+              }}>
+                Password
+              </label>
+              <div style={{ position: 'relative' }}>
+                <svg style={{
+                  position: 'absolute',
+                  left: '12px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  width: '16px',
+                  height: '16px',
+                  color: PORTAL_COLORS.textMuted,
+                }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                </svg>
+                <input
+                  type="password"
+                  name="password"
+                  required
+                  value={formData.password}
+                  onChange={handleInputChange}
+                  placeholder="Enter your password"
+                  style={inputStyle}
+                  onFocus={handleInputFocus}
+                  onBlur={handleInputBlur}
+                />
+              </div>
+            </div>
+
+            {errorMessage && (
+              <div style={{
+                background: '#FEF2F2',
+                border: '1px solid #FECACA',
+                borderRadius: '8px',
+                padding: '12px',
+                marginBottom: '18px',
+                color: '#DC2626',
+                fontSize: '13px',
+              }}>
+                {errorMessage}
+              </div>
             )}
-          </button>
-        </form>
 
-        {/* Divider */}
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          margin: '24px 0',
-          gap: '12px'
-        }}>
-          <div style={{ flex: 1, height: '1px', background: '#e5e7eb' }}></div>
-          <span style={{ color: '#9ca3af', fontSize: '14px' }}>OR</span>
-          <div style={{ flex: 1, height: '1px', background: '#e5e7eb' }}></div>
-        </div>
+            <button
+              type="submit"
+              disabled={loading}
+              style={{
+                width: '100%',
+                padding: '12px',
+                background: loading ? PORTAL_COLORS.textMuted : PORTAL_COLORS.primary,
+                color: 'white',
+                border: 'none',
+                borderRadius: '8px',
+                fontSize: '15px',
+                fontWeight: '600',
+                cursor: loading ? 'not-allowed' : 'pointer',
+                transition: 'background 0.2s',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+              }}
+              onMouseEnter={(e) => {
+                if (!loading) e.target.style.background = PORTAL_COLORS.primaryHover;
+              }}
+              onMouseLeave={(e) => {
+                if (!loading) e.target.style.background = PORTAL_COLORS.primary;
+              }}
+            >
+              {loading ? (
+                <>
+                  <div style={{
+                    width: '16px',
+                    height: '16px',
+                    border: '2px solid transparent',
+                    borderTop: '2px solid white',
+                    borderRadius: '50%',
+                    animation: 'spin 1s linear infinite'
+                  }} />
+                  Signing In...
+                </>
+              ) : (
+                'Sign In'
+              )}
+            </button>
+          </form>
 
-        {/* Switch to Registration - Prominent Button */}
-        <button
-          onClick={() => {
-            if (onSwitchToRegister) {
-              onSwitchToRegister();
-            } else {
-              navigate('/register');
-            }
-          }}
-          style={{
-            width: '100%',
-            padding: '14px',
-            background: 'white',
-            color: '#667eea',
-            border: '2px solid #667eea',
-            borderRadius: '12px',
-            fontSize: '16px',
-            fontWeight: '600',
-            cursor: 'pointer',
-            transition: 'all 0.2s',
+          <div style={{
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'center',
-            gap: '8px'
-          }}
-          onMouseEnter={(e) => {
-            e.target.style.background = '#f3f4f6';
-            e.target.style.transform = 'translateY(-1px)';
-            e.target.style.boxShadow = '0 4px 12px rgba(102, 126, 234, 0.2)';
-          }}
-          onMouseLeave={(e) => {
-            e.target.style.background = 'white';
-            e.target.style.transform = 'translateY(0)';
-            e.target.style.boxShadow = 'none';
-          }}
-        >
-          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
-          </svg>
-          Create New Account
-        </button>
-
-        {/* Footer */}
-        <div style={{ textAlign: 'center', marginTop: '24px' }}>
-          <p style={{
-            fontSize: '12px',
-            color: '#9ca3af',
-            margin: '0'
+            margin: '22px 0',
+            gap: '12px',
           }}>
-            © 2025 Dashboard Portal - Reporting & Packing Management. All rights reserved.
-          </p>
+            <div style={{ flex: 1, height: '1px', background: PORTAL_COLORS.border }} />
+            <span style={{ color: PORTAL_COLORS.textMuted, fontSize: '13px' }}>OR</span>
+            <div style={{ flex: 1, height: '1px', background: PORTAL_COLORS.border }} />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (onSwitchToRegister) {
+                onSwitchToRegister();
+              } else {
+                navigate('/register');
+              }
+            }}
+            style={{
+              width: '100%',
+              padding: '12px',
+              background: PORTAL_COLORS.surface,
+              color: PORTAL_COLORS.primary,
+              border: `1px solid ${PORTAL_COLORS.primary}`,
+              borderRadius: '8px',
+              fontSize: '15px',
+              fontWeight: '600',
+              cursor: 'pointer',
+              transition: 'background 0.2s',
+            }}
+            onMouseEnter={(e) => {
+              e.target.style.background = PORTAL_COLORS.primaryLight;
+            }}
+            onMouseLeave={(e) => {
+              e.target.style.background = PORTAL_COLORS.surface;
+            }}
+          >
+            Create New Account
+          </button>
         </div>
       </div>
+
+      <p style={{
+        fontSize: '12px',
+        color: PORTAL_COLORS.textMuted,
+        marginTop: '24px',
+        textAlign: 'center',
+      }}>
+        © 2025 Dashboard Portal — Reporting & Packing Management
+      </p>
 
       <style>{`
         @keyframes spin {
@@ -391,4 +360,3 @@ const CleanLoginForm = ({ onLoginSuccess, onSwitchToRegister }) => {
 };
 
 export default CleanLoginForm;
-

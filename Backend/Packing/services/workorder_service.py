@@ -3,6 +3,8 @@ from typing import List, Dict, Any, Tuple, Optional
 import math
 from collections import defaultdict
 
+from Packing.services.inner_box_calc_utils import select_best_capacity_fit
+
 
 def _safe_print(*args, **kwargs) -> None:
     # Temporarily disable all print statements to avoid Unicode encoding errors
@@ -290,73 +292,21 @@ def calculate_inner_box_type_and_count(
             print(f"[WARN] No inner boxes found for packing_list_id={packing_list_id}")
             return None, None
 
-        # Step 4: Select appropriate box type based on quantity
-        # Logic based on user requirements:
-        # - Kandy: for quantities ≤ 500
-        # - Bodyline: for quantities 501-510
-        # - Large: for quantities 511-1000
+        # Step 4: nearest-capacity fit (see inner_box_calc_utils module docstring)
+        selected = select_best_capacity_fit(inner_boxes, wo_quantity)
+        if not selected:
+            return None, None
 
-        # First, try to select based on quantity ranges
-        selected_box = None
-        selected_count = None
+        selected_box = selected.get('box_type')
+        try:
+            box_capacity = int(selected['quantity']) if selected.get('quantity') else 0
+        except (TypeError, ValueError):
+            box_capacity = 0
 
-        # Organize boxes by type (if duplicate types exist, keep the one with larger capacity)
-        boxes_by_type = {}
-        for box in inner_boxes:
-            box_type = box['box_type']
-            box_capacity = box['quantity']
+        if not selected_box or box_capacity <= 0:
+            return None, None
 
-            # Convert to int if it's a string
-            try:
-                box_capacity = int(box_capacity) if box_capacity else 0
-            except (ValueError, TypeError):
-                box_capacity = 0
-
-            if box_capacity <= 0:
-                continue
-
-            # If this box type already exists, keep the one with larger capacity
-            if box_type in boxes_by_type:
-                boxes_by_type[box_type] = max(boxes_by_type[box_type], box_capacity)
-            else:
-                boxes_by_type[box_type] = box_capacity
-
-        # Determine box type based on quantity
-        if wo_quantity <= 500:
-            # Use Kandy for quantities ≤ 500
-            if 'Kandy' in boxes_by_type:
-                selected_box = 'Kandy'
-                selected_count = math.ceil(wo_quantity / boxes_by_type['Kandy'])
-            elif 'Bodyline' in boxes_by_type:
-                selected_box = 'Bodyline'
-                selected_count = math.ceil(wo_quantity / boxes_by_type['Bodyline'])
-        elif 501 <= wo_quantity <= 510:
-            # Use Bodyline for quantities 501-510
-            if 'Bodyline' in boxes_by_type:
-                selected_box = 'Bodyline'
-                selected_count = math.ceil(wo_quantity / boxes_by_type['Bodyline'])
-            elif 'Kandy' in boxes_by_type:
-                selected_box = 'Kandy'
-                selected_count = math.ceil(wo_quantity / boxes_by_type['Kandy'])
-        elif wo_quantity >= 511:
-            # Use Large for quantities 511-1000
-            if 'Large' in boxes_by_type:
-                selected_box = 'Large'
-                selected_count = math.ceil(wo_quantity / boxes_by_type['Large'])
-            elif 'Bodyline' in boxes_by_type:
-                selected_box = 'Bodyline'
-                selected_count = math.ceil(wo_quantity / boxes_by_type['Bodyline'])
-            elif 'Kandy' in boxes_by_type:
-                selected_box = 'Kandy'
-                selected_count = math.ceil(wo_quantity / boxes_by_type['Kandy'])
-
-        # If no box selected, fall back to first available
-        if not selected_box and inner_boxes:
-            first_box = inner_boxes[0]
-            selected_box = first_box['box_type']
-            box_capacity = int(first_box['quantity']) if first_box['quantity'] else 1
-            selected_count = math.ceil(wo_quantity / box_capacity)
-
+        selected_count = math.ceil(wo_quantity / box_capacity)
         return selected_box, selected_count
 
     except Exception as e:

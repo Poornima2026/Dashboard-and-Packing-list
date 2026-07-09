@@ -1,6 +1,34 @@
 import axios from 'axios';
 import { API_ENDPOINTS } from '../../../../config/api';
 
+/** Large forms (50+ WOs) — reallocate + load can take several minutes over remote DB */
+export const PACKING_LONG_TIMEOUT_MS = 900000;
+
+const packingTimeoutError = (error, action) => {
+  if (error?.code === 'ECONNABORTED') {
+    return new Error(
+      `${action} timed out. Large forms can take 5–10 minutes — restart the backend, ` +
+      'click Re-allocate once, and wait without refreshing or closing the page.'
+    );
+  }
+  return error;
+};
+
+/** Prefer FastAPI detail over generic axios "Request failed with status code 400". */
+export const getApiErrorMessage = (error, fallback = 'Request failed') => {
+  const detail = error?.response?.data?.detail;
+  if (typeof detail === 'string' && detail.trim()) {
+    return detail;
+  }
+  if (Array.isArray(detail)) {
+    return detail.map((d) => d.msg || JSON.stringify(d)).join('; ');
+  }
+  if (error?.message && !/^Request failed with status code \d+$/i.test(error.message)) {
+    return error.message;
+  }
+  return fallback;
+};
+
 /**
  * Create a new packing list
  * @param {Object} data - Packing list data
@@ -77,6 +105,22 @@ export const createExportPFLPackingList = async (data) => {
     return response.data;
   } catch (error) {
     console.error('Error creating Export PFL packing list:', error);
+    throw error;
+  }
+};
+
+/**
+ * Update saved master data record
+ * @param {number} masterId
+ * @param {Object} data
+ * @returns {Promise}
+ */
+export const updateMasterData = async (masterId, data) => {
+  try {
+    const response = await axios.put(API_ENDPOINTS.MASTER_DATA_UPDATE(masterId), data);
+    return response.data;
+  } catch (error) {
+    console.error('Error updating master data:', error);
     throw error;
   }
 };
@@ -169,6 +213,23 @@ export const getCustomers = async () => {
 };
 
 /**
+ * Search label reference names (visitorpass.labelreferences.name)
+ * @param {string} search
+ * @param {number} limit
+ */
+export const getLabelReferences = async (search = '', limit = 100) => {
+  try {
+    const response = await axios.get(API_ENDPOINTS.LABEL_REFERENCES, {
+      params: { search, limit },
+    });
+    return response.data;
+  } catch (error) {
+    console.error('Error fetching label references:', error);
+    throw error;
+  }
+};
+
+/**
  * Get work order details from visitorpass database
  * @param {string[]} workorderNumbers - Array of work order numbers
  * @returns {Promise}
@@ -222,10 +283,14 @@ export const updateForm01 = async (form01Id, payload) => {
  */
 export const confirmWorkorders = async (form01Id, workorderItems) => {
   try {
-    const response = await axios.post(API_ENDPOINTS.WORKORDERS_CONFIRM, {
-      form01_id: form01Id,
-      workorder_items: workorderItems,
-    });
+    const response = await axios.post(
+      API_ENDPOINTS.WORKORDERS_CONFIRM,
+      {
+        form01_id: form01Id,
+        workorder_items: workorderItems,
+      },
+      { timeout: 120000 }
+    );
     return response.data;
   } catch (error) {
     console.error('Error confirming work orders:', error);
@@ -264,6 +329,21 @@ export const getConfirmedWorkorders = async (form01Id) => {
 };
 
 /**
+ * Delete a Form 01 entry and every related row across all tables
+ * @param {number} form01Id
+ * @returns {Promise}
+ */
+export const deleteForm01 = async (form01Id) => {
+  try {
+    const response = await axios.delete(`${API_ENDPOINTS.FORM01_BASE}/${form01Id}`);
+    return response.data;
+  } catch (error) {
+    console.error('Error deleting Form 01:', error);
+    throw error;
+  }
+};
+
+/**
  * Get all Form 01 entries
  * @returns {Promise}
  */
@@ -295,6 +375,24 @@ export const getFinalPackingList = async (form01Id) => {
 };
 
 /**
+ * Combined final packing list load (rows + summary + carton + shipping + CTN status).
+ * @param {number} form01Id
+ * @returns {Promise}
+ */
+export const getFinalPackingListFull = async (form01Id) => {
+  try {
+    const response = await axios.get(
+      `${API_ENDPOINTS.FORM01_BASE}/${form01Id}/final/full`,
+      { timeout: PACKING_LONG_TIMEOUT_MS }
+    );
+    return response.data;
+  } catch (error) {
+    console.error('Error fetching full final packing list:', error);
+    throw packingTimeoutError(error, 'Load packing list');
+  }
+};
+
+/**
  * Save final packing list rows
  * @param {number} form01Id
  * @param {Array} rows
@@ -308,6 +406,22 @@ export const saveFinalPackingList = async (form01Id, rows) => {
     return response.data;
   } catch (error) {
     console.error('Error saving final packing list:', error);
+    throw error;
+  }
+};
+
+/**
+ * Preview gross/net weights per CTN from Label Weight Master (on item type select).
+ */
+export const previewFinalPackingWeights = async (form01Id, { workorderno, item_type, product_code, wo_color }) => {
+  try {
+    const response = await axios.post(
+      `${API_ENDPOINTS.FORM01_BASE}/${form01Id}/final/preview-weights`,
+      { workorderno, item_type, product_code, wo_color }
+    );
+    return response.data;
+  } catch (error) {
+    console.error('Error previewing weights:', error);
     throw error;
   }
 };
@@ -412,11 +526,15 @@ export const getOuterBoxDimensions = async () => {
  */
 export const allocateCTNNumbers = async (form01Id) => {
   try {
-    const response = await axios.post(`${API_ENDPOINTS.FORM01_BASE}/${form01Id}/allocate-ctn`);
+    const response = await axios.post(
+      `${API_ENDPOINTS.FORM01_BASE}/${form01Id}/allocate-ctn`,
+      {},
+      { timeout: PACKING_LONG_TIMEOUT_MS }
+    );
     return response.data;
   } catch (error) {
     console.error('Error allocating CTN numbers:', error);
-    throw error;
+    throw packingTimeoutError(error, 'CTN allocation');
   }
 };
 
@@ -427,11 +545,15 @@ export const allocateCTNNumbers = async (form01Id) => {
  */
 export const reallocateCTNNumbers = async (form01Id) => {
   try {
-    const response = await axios.post(`${API_ENDPOINTS.FORM01_BASE}/${form01Id}/reallocate-ctn`);
+    const response = await axios.post(
+      `${API_ENDPOINTS.FORM01_BASE}/${form01Id}/reallocate-ctn`,
+      {},
+      { timeout: PACKING_LONG_TIMEOUT_MS }
+    );
     return response.data;
   } catch (error) {
     console.error('Error re-allocating CTN numbers:', error);
-    throw error;
+    throw packingTimeoutError(error, 'CTN re-allocation');
   }
 };
 

@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Card, Form, Input, Button, Space, message, Select, InputNumber, Row, Col, Table, Tag } from 'antd';
-import { ArrowLeftOutlined, PlusOutlined, DeleteOutlined, DownloadOutlined, DatabaseOutlined, ReloadOutlined, FilePdfOutlined } from '@ant-design/icons';
-import { createPackingList, getMasterData, getForm01List, downloadFinalPackingList } from '../services/api';
+import { Card, Form, Input, Button, Space, message, Select, InputNumber, Row, Col, Table, Tag, Popconfirm } from 'antd';
+import { ArrowLeftOutlined, PlusOutlined, DeleteOutlined, DownloadOutlined, DatabaseOutlined, ReloadOutlined } from '@ant-design/icons';
+import { createPackingList, getMasterData, getForm01List, downloadFinalPackingList, deleteForm01 } from '../services/api';
 import CreatingPackingListForm01 from './CreatingPackingListForm01';
 
 const { Option } = Select;
@@ -13,18 +13,31 @@ const PackingListCreationForm = ({ selectedType, selectedDepartment, onBack, onR
   const [selectedForm, setSelectedForm] = useState(null);
   const [form01Entries, setForm01Entries] = useState([]);
   const [form01Loading, setForm01Loading] = useState(false);
+  const [form01LoadError, setForm01LoadError] = useState(null);
   const [initialForm01Id, setInitialForm01Id] = useState(null);
 
   const loadForm01Entries = async () => {
     setForm01Loading(true);
+    setForm01LoadError(null);
     try {
       const response = await getForm01List();
       if (response.success) {
         setForm01Entries(response.data || []);
+      } else {
+        setForm01Entries([]);
+        setForm01LoadError(response.message || 'Failed to load Form 01 list');
+        message.error('Failed to load Form 01 entries');
       }
     } catch (error) {
       console.error('Error loading Form 01 entries:', error);
-      message.error('Failed to load Form 01 entries');
+      setForm01Entries([]);
+      const isNetwork = !error.response;
+      setForm01LoadError(
+        isNetwork
+          ? 'Cannot reach the backend API. Start the server: uvicorn main:app --host 127.0.0.1 --port 8010'
+          : (error.response?.data?.detail || 'Failed to load Form 01 entries')
+      );
+      message.error(isNetwork ? 'Backend not running — cannot load Form 01 list' : 'Failed to load Form 01 entries');
     } finally {
       setForm01Loading(false);
     }
@@ -109,21 +122,35 @@ const PackingListCreationForm = ({ selectedType, selectedDepartment, onBack, onR
     navigate(`/packing-list-final?form01=${form01Id}`);
   };
 
-  const handleDownloadPdf = async (form01Id) => {
+  const handleDownloadExcel = async (form01Id) => {
     try {
       const blob = await downloadFinalPackingList(form01Id);
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Packing_List_${form01Id}.xlsx`;
+      a.download = `Packing_List_Form01_${form01Id}.xlsx`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
-      message.success('Download started');
+      message.success('Excel download started');
       loadForm01Entries();
     } catch (error) {
-      message.error('Failed to download: ' + (error.response?.data?.detail || error.message));
+      message.error('Failed to download Excel: ' + (error.response?.data?.detail || error.message));
+    }
+  };
+
+  const handleDeleteForm01 = async (form01Id) => {
+    try {
+      const response = await deleteForm01(form01Id);
+      if (response.success) {
+        message.success(response.message || `Form 01 #${form01Id} deleted`);
+        loadForm01Entries();
+      } else {
+        message.error(response.message || 'Failed to delete Form 01');
+      }
+    } catch (error) {
+      message.error('Failed to delete: ' + (error.response?.data?.detail || error.message));
     }
   };
 
@@ -181,8 +208,8 @@ const PackingListCreationForm = ({ selectedType, selectedDepartment, onBack, onR
         key: 'status',
         render: (status) => {
           if (!status) return <Tag>Pending</Tag>;
-          if (status === 'Completed') {
-            return <Tag color="green">Completed</Tag>;
+          if (status === 'Complete' || status === 'Completed') {
+            return <Tag color="green">Complete</Tag>;
           }
           if (status === 'CS Pending, Production Pending') {
             return (
@@ -200,11 +227,11 @@ const PackingListCreationForm = ({ selectedType, selectedDepartment, onBack, onR
         title: 'Actions',
         key: 'actions',
         render: (_, record) => {
-          const isCompleted = record.status === 'Completed';
+          const isComplete = record.status === 'Complete' || record.status === 'Completed';
           const hasEmptyData = !record.e_number || !record.date;
-          const showEdit = !isCompleted || hasEmptyData;
+          const showEdit = !isComplete || hasEmptyData;
           return (
-            <Space size="small">
+            <Space size="small" wrap>
               {showEdit && (
                 <Button size="small" onClick={() => handleContinueForm(record.id, record)}>
                   Edit
@@ -218,15 +245,30 @@ const PackingListCreationForm = ({ selectedType, selectedDepartment, onBack, onR
               >
                 Final Table
               </Button>
-              {isCompleted && (
+              {isComplete && (
                 <Button
                   size="small"
-                  type="link"
-                  icon={<FilePdfOutlined />}
-                  onClick={() => handleDownloadPdf(record.id)}
-                  title="Download PDF/Excel"
-                />
+                  icon={<DownloadOutlined />}
+                  onClick={() => handleDownloadExcel(record.id)}
+                >
+                  Download Excel
+                </Button>
               )}
+              <Popconfirm
+                title="Delete this Form 01?"
+                description="This permanently removes the form and all related work order, CTN, and final packing list data. This cannot be undone."
+                okText="Delete"
+                cancelText="Cancel"
+                okButtonProps={{ danger: true }}
+                onConfirm={() => handleDeleteForm01(record.id)}
+              >
+                <Button
+                  size="small"
+                  danger
+                  icon={<DeleteOutlined />}
+                  title="Delete Form 01 and all related data"
+                />
+              </Popconfirm>
             </Space>
           );
         },
@@ -267,7 +309,7 @@ const PackingListCreationForm = ({ selectedType, selectedDepartment, onBack, onR
             loading={form01Loading}
             pagination={{ pageSize: 8 }}
             locale={{
-              emptyText: 'No Form 01 entries found. Click "New Form" to create one.',
+              emptyText: form01LoadError || 'No Form 01 entries found. Click "New Form" to create one.',
             }}
           />
         </Card>

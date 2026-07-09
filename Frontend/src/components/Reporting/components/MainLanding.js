@@ -1,14 +1,23 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Card, Button, Space, Typography } from 'antd';
+import { Button, Typography } from 'antd';
 import {
   FileTextOutlined,
   ReconciliationOutlined,
   LogoutOutlined,
+  DashboardOutlined,
+  BarChartOutlined,
+  PictureOutlined,
 } from '@ant-design/icons';
+import { PORTAL_COLORS, portalPageStyle } from '../../../styles/portalTheme';
 import '../../../styles/Dashboard.css';
 
 const { Title, Text } = Typography;
+
+const POWER_BI_EMBED_URL =
+  process.env.REACT_APP_POWER_BI_URL ||
+  'https://app.powerbi.com/reportEmbed?reportId=6cb79872-6c6a-49c8-8686-6bc49c117052&autoAuth=true&ctid=5af0ad61-a329-4d16-9135-7dade36700f4';
+const POWER_BI_ENABLED = Boolean(POWER_BI_EMBED_URL);
 
 const MainLanding = ({ user, onLogout }) => {
   const navigate = useNavigate();
@@ -18,131 +27,288 @@ const MainLanding = ({ user, onLogout }) => {
     navigate('/login');
   };
 
+  const moduleCardStyle = {
+    width: 300,
+    height: 240,
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    cursor: 'pointer',
+    border: `1px solid ${PORTAL_COLORS.border}`,
+    borderRadius: '10px',
+    background: PORTAL_COLORS.surface,
+    transition: 'all 0.2s ease',
+    padding: '24px',
+    boxSizing: 'border-box',
+  };
+
+  const handleCardHover = (e, entering) => {
+    e.currentTarget.style.borderColor = PORTAL_COLORS.primary;
+    e.currentTarget.style.boxShadow = entering ? PORTAL_COLORS.shadowHover : 'none';
+    e.currentTarget.style.transform = entering ? 'translateY(-2px)' : 'translateY(0)';
+  };
+
+  const disabledModuleCardStyle = {
+    ...moduleCardStyle,
+    position: 'relative',
+    cursor: 'not-allowed',
+    opacity: 0.72,
+    background: '#F8FAFC',
+  };
+
+  const handlePowerBiClick = () => {
+    if (POWER_BI_ENABLED) {
+      navigate('/power-bi');
+    }
+  };
+
   return (
     <div style={{
-      minHeight: '100vh',
-      background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+      ...portalPageStyle,
       display: 'flex',
       flexDirection: 'column',
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: '20px'
+      minHeight: '100vh',
     }}>
-      {/* Header with User Info */}
-      <div style={{
-        position: 'absolute',
-        top: 20,
-        right: 20,
-        color: 'white',
+      <header style={{
+        background: PORTAL_COLORS.headerBg,
+        padding: '0 32px',
+        height: '64px',
         display: 'flex',
         alignItems: 'center',
-        gap: '15px'
+        justifyContent: 'space-between',
+        boxShadow: '0 2px 8px rgba(15, 39, 68, 0.12)',
       }}>
-        <Text style={{ color: 'white', fontSize: '16px' }}>
-          Welcome, <strong>{user?.username || 'User'}</strong>
-        </Text>
-        <Button
-          icon={<LogoutOutlined />}
-          onClick={handleLogout}
-          danger
-        >
-          Logout
-        </Button>
-      </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <DashboardOutlined style={{ fontSize: '22px', color: '#FFFFFF' }} />
+          <span style={{ color: '#FFFFFF', fontSize: '18px', fontWeight: '600', letterSpacing: '-0.02em' }}>
+            Dashboard Portal
+          </span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+          <Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: '14px' }}>
+            Welcome, <strong style={{ color: '#FFFFFF' }}>{user?.username || 'User'}</strong>
+          </Text>
+          <Button
+            icon={<LogoutOutlined />}
+            onClick={handleLogout}
+            style={{
+              background: 'transparent',
+              border: '1px solid rgba(255,255,255,0.4)',
+              color: '#FFFFFF',
+            }}
+          >
+            Logout
+          </Button>
+        </div>
+      </header>
 
-      {/* Main Content */}
-      <Card
-        style={{
-          maxWidth: 900,
-          width: '100%',
-          borderRadius: '16px',
-          boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
-        }}
-      >
-        <Space direction="vertical" size="large" style={{ width: '100%', textAlign: 'center' }}>
-          <div>
-            <Title level={1} style={{ marginBottom: 0 }}>
-              🧾 Dashboard Portal
-            </Title>
-          </div>
-
-          <div style={{
-            display: 'flex',
-            gap: '30px',
-            justifyContent: 'center',
-            marginTop: '40px',
-            flexWrap: 'wrap'
+      <main style={{
+        flex: 1,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '48px 24px',
+      }}>
+        <div style={{
+          textAlign: 'center',
+          marginBottom: '40px',
+        }}>
+          <Title level={2} style={{
+            margin: '0 0 8px 0',
+            color: PORTAL_COLORS.textPrimary,
+            fontWeight: '600',
+            letterSpacing: '-0.02em',
           }}>
-            {/* Reporting Dashboard Button */}
-            <Card
-              hoverable
-              onClick={() => navigate('/reporting')}
-              style={{
-                width: 350,
-                height: 280,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-                border: '2px solid #1890ff',
-                borderRadius: '12px',
-                transition: 'all 0.3s ease'
-              }}
-              bodyStyle={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                height: '100%',
-                width: '100%'
-              }}
-            >
-              <FileTextOutlined style={{ fontSize: '80px', color: '#1890ff', marginBottom: '20px' }} />
-              <Title level={2} style={{ marginBottom: '10px' }}>
-                Reporting
-              </Title>
-            </Card>
+            Select a Module
+          </Title>
+          <Text style={{ color: PORTAL_COLORS.textSecondary, fontSize: '15px' }}>
+            Choose Reporting, Packing List, Power BI, or Artwork Docket to get started
+          </Text>
+        </div>
 
-            {/* Packing List Dashboard Button */}
-            <Card
-              hoverable
-              onClick={() => navigate('/packing-list-dashboard')}
-              style={{
-                width: 350,
-                height: 280,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-                border: '2px solid #52c41a',
-                borderRadius: '12px',
-                transition: 'all 0.3s ease'
-              }}
-              bodyStyle={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                height: '100%',
-                width: '100%'
-              }}
-            >
-              <ReconciliationOutlined style={{ fontSize: '80px', color: '#52c41a', marginBottom: '20px' }} />
-              <Title level={2} style={{ marginBottom: '10px' }}>
-                Packing List
-              </Title>
-            </Card>
-
+        <div style={{
+          display: 'flex',
+          gap: '24px',
+          justifyContent: 'center',
+          flexWrap: 'wrap',
+        }}>
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => navigate('/reporting')}
+            onKeyDown={(e) => e.key === 'Enter' && navigate('/reporting')}
+            style={moduleCardStyle}
+            onMouseEnter={(e) => handleCardHover(e, true)}
+            onMouseLeave={(e) => handleCardHover(e, false)}
+          >
+            <div style={{
+              width: '72px',
+              height: '72px',
+              borderRadius: '12px',
+              background: PORTAL_COLORS.primaryLight,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: '20px',
+            }}>
+              <FileTextOutlined style={{ fontSize: '36px', color: PORTAL_COLORS.primary }} />
+            </div>
+            <Title level={4} style={{ margin: '0 0 6px 0', color: PORTAL_COLORS.textPrimary }}>
+              Reporting
+            </Title>
+            <Text style={{ color: PORTAL_COLORS.textSecondary, fontSize: '13px' }}>
+              Reports & analytics
+            </Text>
           </div>
-        </Space>
-      </Card>
 
-      {/* Footer */}
-      <Text style={{ color: 'white', marginTop: '30px', opacity: 0.8 }}>
-        © 2025 Reporting Dashboard. All rights reserved.
-      </Text>
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => navigate('/packing-list-dashboard')}
+            onKeyDown={(e) => e.key === 'Enter' && navigate('/packing-list-dashboard')}
+            style={moduleCardStyle}
+            onMouseEnter={(e) => handleCardHover(e, true)}
+            onMouseLeave={(e) => handleCardHover(e, false)}
+          >
+            <div style={{
+              width: '72px',
+              height: '72px',
+              borderRadius: '12px',
+              background: PORTAL_COLORS.primaryLight,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: '20px',
+            }}>
+              <ReconciliationOutlined style={{ fontSize: '36px', color: PORTAL_COLORS.primary }} />
+            </div>
+            <Title level={4} style={{ margin: '0 0 6px 0', color: PORTAL_COLORS.textPrimary }}>
+              Packing List
+            </Title>
+            <Text style={{ color: PORTAL_COLORS.textSecondary, fontSize: '13px' }}>
+              Export & local packing
+            </Text>
+          </div>
+
+          <div
+            role={POWER_BI_ENABLED ? 'button' : 'presentation'}
+            tabIndex={POWER_BI_ENABLED ? 0 : -1}
+            aria-disabled={!POWER_BI_ENABLED}
+            onClick={handlePowerBiClick}
+            onKeyDown={(e) => POWER_BI_ENABLED && e.key === 'Enter' && handlePowerBiClick()}
+            style={POWER_BI_ENABLED ? moduleCardStyle : disabledModuleCardStyle}
+            onMouseEnter={POWER_BI_ENABLED ? (e) => handleCardHover(e, true) : undefined}
+            onMouseLeave={POWER_BI_ENABLED ? (e) => handleCardHover(e, false) : undefined}
+          >
+            {!POWER_BI_ENABLED && (
+              <span style={{
+                position: 'absolute',
+                top: '12px',
+                right: '12px',
+                background: '#FEF3C7',
+                color: '#B45309',
+                fontSize: '11px',
+                fontWeight: '600',
+                padding: '4px 10px',
+                borderRadius: '999px',
+                border: '1px solid #FDE68A',
+                letterSpacing: '0.02em',
+              }}>
+                Coming Soon
+              </span>
+            )}
+            <div style={{
+              width: '72px',
+              height: '72px',
+              borderRadius: '12px',
+              background: POWER_BI_ENABLED ? PORTAL_COLORS.primaryLight : '#E2E8F0',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: '20px',
+            }}>
+              <BarChartOutlined style={{
+                fontSize: '36px',
+                color: POWER_BI_ENABLED ? PORTAL_COLORS.primary : PORTAL_COLORS.textMuted,
+              }} />
+            </div>
+            <Title level={4} style={{
+              margin: '0 0 6px 0',
+              color: POWER_BI_ENABLED ? PORTAL_COLORS.textPrimary : PORTAL_COLORS.textSecondary,
+            }}>
+              Power BI Portal
+            </Title>
+            <Text style={{
+              color: POWER_BI_ENABLED ? PORTAL_COLORS.textSecondary : PORTAL_COLORS.textMuted,
+              fontSize: '13px',
+            }}>
+              Business intelligence dashboards
+            </Text>
+          </div>
+
+          <div
+            role="presentation"
+            aria-disabled
+            style={disabledModuleCardStyle}
+          >
+            <span style={{
+              position: 'absolute',
+              top: '12px',
+              right: '12px',
+              background: '#FEF3C7',
+              color: '#B45309',
+              fontSize: '11px',
+              fontWeight: '600',
+              padding: '4px 10px',
+              borderRadius: '999px',
+              border: '1px solid #FDE68A',
+              letterSpacing: '0.02em',
+            }}>
+              Coming Soon
+            </span>
+            <div style={{
+              width: '72px',
+              height: '72px',
+              borderRadius: '12px',
+              background: '#E2E8F0',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: '20px',
+            }}>
+              <PictureOutlined style={{
+                fontSize: '36px',
+                color: PORTAL_COLORS.textMuted,
+              }} />
+            </div>
+            <Title level={4} style={{
+              margin: '0 0 6px 0',
+              color: PORTAL_COLORS.textSecondary,
+            }}>
+              Artwork Docket Module
+            </Title>
+            <Text style={{
+              color: PORTAL_COLORS.textMuted,
+              fontSize: '13px',
+            }}>
+              Artwork tracking & dockets
+            </Text>
+          </div>
+        </div>
+      </main>
+
+      <footer style={{
+        padding: '20px',
+        textAlign: 'center',
+        borderTop: `1px solid ${PORTAL_COLORS.border}`,
+        background: PORTAL_COLORS.surface,
+      }}>
+        <Text style={{ color: PORTAL_COLORS.textMuted, fontSize: '12px' }}>
+          © 2025 Dashboard Portal. All rights reserved.
+        </Text>
+      </footer>
     </div>
   );
 };

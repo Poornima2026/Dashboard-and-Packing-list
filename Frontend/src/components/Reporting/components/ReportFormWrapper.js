@@ -8,6 +8,7 @@ import CSLeadTimeForm from '../CSLeadTimeForm';
 import PtoDTrackerForm from '../PtoDTrackerForm';
 import CurrentWorkOrderStatusForm from '../CurrentWorkOrderStatusForm';
 import DispatchReportForm from '../DispatchReportForm';
+import FSCForm from '../FSCForm';
 import '../../../styles/Dashboard.css';
 
 const ReportFormWrapper = ({ selectedReport }) => {
@@ -33,6 +34,8 @@ const ReportFormWrapper = ({ selectedReport }) => {
             return <CurrentWorkOrderStatusForm />;
           case 'dispatchReport':
             return <DispatchReportForm />;
+          case 'fsc':
+            return <FSCForm />;
           default:
             return <div>Select a report from the sidebar.</div>;
         }

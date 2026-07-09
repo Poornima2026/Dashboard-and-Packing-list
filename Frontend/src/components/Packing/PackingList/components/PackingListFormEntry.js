@@ -22,8 +22,8 @@ const PackingListFormEntry = ({ selectedType, selectedDepartment, selectedFormTy
   });
   const [loading, setLoading] = useState(false);
 
-  // If this is Export PFL, use the detailed form
-  if (selectedType === 'Export' && selectedDepartment === 'PFL') {
+  // Export master data form (all departments in one packing list)
+  if (selectedType === 'Export') {
     return (
       <ExportPFLDetailedForm
         selectedType={selectedType}
@@ -72,8 +72,7 @@ const PackingListFormEntry = ({ selectedType, selectedDepartment, selectedFormTy
     try {
       let response;
       
-      // Check if this is Export PFL
-      if (selectedType === 'Export' && selectedDepartment === 'PFL') {
+      if (selectedType === 'Export') {
         // For Export PFL, use the special API endpoint
         const exportPayload = {
           form_type: values.form_type || 'Master Data',
@@ -144,7 +143,7 @@ const PackingListFormEntry = ({ selectedType, selectedDepartment, selectedFormTy
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             {/* Basic Information */}
             <Card type="inner" title="Basic Information">
-              {selectedType === 'Export' && selectedDepartment === 'PFL' && (
+              {selectedType === 'Export' && (
                 <Form.Item
                   label="Form Type"
                   name="form_type"

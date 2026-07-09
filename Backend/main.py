@@ -17,6 +17,7 @@ from Reporting import csleadtime_report
 from Reporting import ptodt_tracker
 from Reporting import current_workorder_status
 from Reporting import dispatch
+from Reporting import fsc_report
 
 # Get routers from Reporting modules
 reports_router = reports.router
@@ -29,6 +30,7 @@ csleadtime_router = csleadtime_report.router
 ptodt_router = ptodt_tracker.router
 current_workorder_router = current_workorder_status.router
 dispatch_router = dispatch.router
+fsc_router = fsc_report.router
 
 # Import from Packing - New organized structure
 from Packing.routes.database_routes import router as packinglist_db_router
@@ -131,6 +133,7 @@ app.include_router(csleadtime_router, prefix="/api")
 app.include_router(ptodt_router, prefix="/api")
 app.include_router(current_workorder_router, prefix="/api")
 app.include_router(dispatch_router, prefix="/api")
+app.include_router(fsc_router, prefix="/api")
 app.include_router(packing_list_router, prefix="/api")
 app.include_router(packinglist_db_router, prefix="/api")
 app.include_router(packing_auth_router, prefix="/api")

@@ -59,6 +59,9 @@ export const API_ENDPOINTS = {
   // Outstanding Reports
   OUTSTANDING_DOWNLOAD: `${API_BASE_URL}/outstanding/download`,
   OUTSTANDING_UPLOAD: `${API_BASE_URL}/outstanding/upload`,
+
+  // FSC Report
+  FSC_UPLOAD: `${API_BASE_URL}/fsc/upload`,
   
   // Order Tracking
   ORDER_TRACKING_DOWNLOAD: `${API_BASE_URL}/order-tracking/download`,
@@ -98,6 +101,9 @@ export const API_ENDPOINTS = {
   EXPORT_PFL_SEARCH: `${API_BASE_URL}/export-pfl/search`,
   EXPORT_PFL_DOWNLOAD: `${API_BASE_URL}/export-pfl/download`,
   EXPORT_PFL_MASTER_DATA: `${API_BASE_URL}/export-pfl/master-data`,
+  MASTER_DATA_VIEW: `${API_BASE_URL}/master-data/view`,
+  LABEL_REFERENCES: `${API_BASE_URL}/label-references`,
+  MASTER_DATA_UPDATE: (masterId) => `${API_BASE_URL}/master-data/${masterId}`,
   EXPORT_PFL_FORM_TYPES: `${API_BASE_URL}/export-pfl/form-types`,
   WORKORDERS_CONFIRMED: `${API_BASE_URL}/workorders/confirmed`,
   WORKORDERS_DETAILS: `${API_BASE_URL}/workorders/details`,

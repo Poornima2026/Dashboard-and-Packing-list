@@ -60,7 +60,7 @@ const ExportPFLFormSelection = ({ onSelect, onBack }) => {
   return (
     <div className="report-full-container">
       <Card
-        title="Export PFL - Select Form Type"
+        title="Export - Select Form Type"
         className="report-form-card"
         extra={
           <Button icon={<ArrowLeftOutlined />} onClick={onBack}>

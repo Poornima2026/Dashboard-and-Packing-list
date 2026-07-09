@@ -49,6 +49,9 @@ const Sidebar = ({ onSelect }) => {
         <Menu.Item key="dispatchReport" icon={<FileDoneOutlined />}>
           Daily Dispatch Report
         </Menu.Item>
+        <Menu.Item key="fsc" icon={<FileExcelOutlined />}>
+          FSC Report
+        </Menu.Item>
       </Menu>
     </div>
   );

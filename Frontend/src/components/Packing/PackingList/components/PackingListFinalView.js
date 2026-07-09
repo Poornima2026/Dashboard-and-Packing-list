@@ -1,10 +1,11 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Card, Input, Button, Table, message, Space, Select, Tag, Typography, Modal } from 'antd';
+import { Card, Input, Button, Table, message, Space, Select, Tag, Typography, Modal, Tooltip } from 'antd';
 import { DownloadOutlined, SaveOutlined, ReloadOutlined, AppstoreAddOutlined, SyncOutlined } from '@ant-design/icons';
 import {
-  getFinalPackingList,
+  getFinalPackingListFull,
   saveFinalPackingList,
+  previewFinalPackingWeights,
   downloadFinalPackingList,
   getFinalPackingListSummary,
   getFinalPackingListCartonDetails,
@@ -12,13 +13,26 @@ import {
   deleteFinalPackingList,
   allocateCTNNumbers,
   reallocateCTNNumbers,
-  getCTNAllocationStatus,
+  getApiErrorMessage,
 } from '../services/api';
 import '../../../../styles/Dashboard.css';
 
 const { Option } = Select;
 const { Title, Text } = Typography;
 const LAST_FORM01_STORAGE_KEY = 'packing:lastForm01Id';
+
+/** Rows with the same (PO, Reference) share one Item Type selection.
+ *  A single PO can carry multiple references (e.g. HTR0000681 + MAN0000910),
+ *  and each reference may need its own item type, so the group key combines both. */
+const getPoGroupKey = (row) => {
+  const po = row?.po_number;
+  const ref = row?.product_code;
+  const refKey = ref != null && String(ref).trim() !== '' ? String(ref).trim() : '';
+  if (po != null && String(po).trim() !== '') {
+    return `po:${String(po).trim()}|ref:${refKey}`;
+  }
+  return `wo:${row?.workorderno || ''}|ref:${refKey}`;
+};
 
 const PackingListFinalView = () => {
   const location = useLocation();
@@ -35,6 +49,36 @@ const PackingListFinalView = () => {
   const [ctnStatus, setCtnStatus] = useState(null);
   const [allocatingCTN, setAllocatingCTN] = useState(false);
   // Removed redundant local ResizeObserver suppression (handled in index.js)
+
+  const applyFullData = (targetFormId, data) => {
+    const formattedRows = (data.rows || []).map((row, index) => ({
+      key: `${targetFormId}-${row.ctn_number ?? 'na'}-${row.workorderno}-${index}`,
+      ...row,
+    }));
+
+    setRows(formattedRows);
+    setSizeColumns(data.size_columns || []);
+    setItemOptions(data.item_options || []);
+    setHasSavedData(data.has_saved_data || false);
+    setSummaryData(data.summary || null);
+    setCartonDetailsData(data.carton_details || null);
+    setShippingDetailsData(data.shipping_details || null);
+    setCtnStatus(data.ctn_status || null);
+
+    if (data.ctn_status && !data.ctn_status.has_allocation) {
+      if (data.ctn_status.total_items === 0 && (data.rows || []).length > 0) {
+        message.warning(
+          `Form ${targetFormId}: work orders are not saved in the database. Allocate CTN will sync them automatically, or go back and Confirm & Save.`,
+          8
+        );
+      } else {
+        message.warning(
+          `Form ${targetFormId}: CTN not allocated yet. Click "Allocate CTN" before saving weights.`,
+          6
+        );
+      }
+    }
+  };
 
   const handleRegenerate = async () => {
     if (!form01Id) return;
@@ -62,31 +106,15 @@ const PackingListFinalView = () => {
 
     setLoading(true);
     try {
-      const response = await getFinalPackingList(targetFormId);
+      const response = await getFinalPackingListFull(targetFormId);
       if (response.success) {
-        const data = response.data || {};
-
-        const formattedRows = (data.rows || []).map((row, index) => ({
-          key: `${row.header_id}-${row.workorderno}-${index}`,
-          ...row,
-        }));
-
-        setRows(formattedRows);
-        setSizeColumns(data.size_columns || []);
-        setItemOptions(data.item_options || []);
-        setHasSavedData(data.has_saved_data || false);
-
-        // Load summary data, carton details, shipping details, and CTN status
-        loadSummaryData(targetFormId);
-        loadCartonDetailsData(targetFormId);
-        loadShippingDetailsData(targetFormId);
-        loadCTNStatus(targetFormId);
+        applyFullData(targetFormId, response.data || {});
       } else {
         message.error('Failed to load packing list');
       }
     } catch (error) {
       console.error(error);
-      message.error('Failed to load packing list');
+      message.error(getApiErrorMessage(error, 'Failed to load packing list'));
     } finally {
       setLoading(false);
     }
@@ -100,7 +128,6 @@ const PackingListFinalView = () => {
       }
     } catch (error) {
       console.error('Error loading summary:', error);
-      // Don't show error message, just log it
     }
   };
 
@@ -112,7 +139,6 @@ const PackingListFinalView = () => {
       }
     } catch (error) {
       console.error('Error loading carton details:', error);
-      // Don't show error message, just log it
     }
   };
 
@@ -124,19 +150,6 @@ const PackingListFinalView = () => {
       }
     } catch (error) {
       console.error('Error loading shipping details:', error);
-      // Don't show error message, just log it
-    }
-  };
-
-  const loadCTNStatus = async (targetFormId) => {
-    try {
-      const response = await getCTNAllocationStatus(targetFormId);
-      if (response.success) {
-        setCtnStatus(response.data);
-      }
-    } catch (error) {
-      console.error('Error loading CTN status:', error);
-      // Don't show error message, just log it
     }
   };
 
@@ -153,19 +166,29 @@ const PackingListFinalView = () => {
       cancelText: 'Cancel',
       onOk: async () => {
         setAllocatingCTN(true);
+        const hide = message.loading(
+          'Allocating CTN numbers… large forms may take 5–10 minutes. Please wait.',
+          0
+        );
         try {
           const response = await allocateCTNNumbers(form01Id);
           if (response.success) {
             message.success(response.message || 'CTN allocation completed successfully');
-            // Reload data to show updated CTN numbers
-            await loadData(form01Id);
+            hide();
+            const loadHide = message.loading('Loading packing list…', 0);
+            try {
+              await loadData(form01Id);
+            } finally {
+              loadHide();
+            }
           } else {
             message.error('Failed to allocate CTN');
           }
         } catch (error) {
           console.error(error);
-          message.error(error.response?.data?.detail || 'Failed to allocate CTN');
+          message.error(getApiErrorMessage(error, 'Failed to allocate CTN'));
         } finally {
+          hide();
           setAllocatingCTN(false);
         }
       },
@@ -186,19 +209,29 @@ const PackingListFinalView = () => {
       okType: 'danger',
       onOk: async () => {
         setAllocatingCTN(true);
+        const hide = message.loading(
+          'Re-allocating CTN numbers… large forms may take 5–10 minutes. Please wait.',
+          0
+        );
         try {
           const response = await reallocateCTNNumbers(form01Id);
           if (response.success) {
             message.success(response.message || 'CTN re-allocation completed successfully');
-            // Reload data to show updated CTN numbers
-            await loadData(form01Id);
+            hide();
+            const loadHide = message.loading('Loading packing list…', 0);
+            try {
+              await loadData(form01Id);
+            } finally {
+              loadHide();
+            }
           } else {
             message.error('Failed to re-allocate CTN');
           }
         } catch (error) {
           console.error(error);
-          message.error(error.response?.data?.detail || 'Failed to re-allocate CTN');
+          message.error(getApiErrorMessage(error, 'Failed to re-allocate CTN'));
         } finally {
+          hide();
           setAllocatingCTN(false);
         }
       },
@@ -253,17 +286,133 @@ const PackingListFinalView = () => {
     });
   };
 
-  const handleItemChange = (value, poNumber) => {
-    setRows((prevRows) =>
-      prevRows.map((row) =>
-        row.po_number === poNumber
-          ? {
-            ...row,
-            item_type: value,
-          }
-          : row
-      )
-    );
+  const applyWeightsToPoGroup = (prevRows, poGroupKey, itemType, weightsByWorkorder) =>
+    prevRows.map((row) => {
+      if (getPoGroupKey(row) !== poGroupKey) return row;
+      const woWeights = weightsByWorkorder?.[row.workorderno];
+      const ctnWeights =
+        woWeights?.[row.ctn_number] ?? woWeights?.[String(row.ctn_number)];
+      return {
+        ...row,
+        item_type: itemType,
+        gross_weight: ctnWeights?.gross_weight ?? null,
+        net_weight: ctnWeights?.net_weight ?? null,
+      };
+    });
+
+  const fetchWeightsForWorkorder = async (
+    targetFormId,
+    workorderno,
+    itemType,
+    productCode,
+    woColor
+  ) => {
+    const response = await previewFinalPackingWeights(targetFormId, {
+      workorderno,
+      item_type: itemType,
+      product_code: productCode,
+      wo_color: woColor,
+    });
+    if (!response.success || !response.data?.success) {
+      return {
+        ok: false,
+        message: response.message || response.data?.message,
+      };
+    }
+    const { per_weight: perWeight, weights_by_ctn: weightsByCtn } = response.data;
+    return { ok: true, perWeight, weightsByCtn };
+  };
+
+  const handleItemChange = async (value, record) => {
+    const poGroupKey = getPoGroupKey(record);
+    const poRows = rows.filter((row) => getPoGroupKey(row) === poGroupKey);
+    const uniqueWorkorders = [
+      ...new Set(poRows.map((row) => row.workorderno).filter(Boolean)),
+    ];
+
+    if (!value) {
+      setRows((prevRows) =>
+        prevRows.map((row) =>
+          getPoGroupKey(row) === poGroupKey
+            ? { ...row, item_type: null, gross_weight: null, net_weight: null }
+            : row
+        )
+      );
+      return;
+    }
+
+    if (!form01Id) {
+      message.warning('Form 01 ID is required');
+      return;
+    }
+
+    const applyItemTypeOnly = () => {
+      setRows((prevRows) =>
+        prevRows.map((row) =>
+          getPoGroupKey(row) === poGroupKey ? { ...row, item_type: value } : row
+        )
+      );
+    };
+
+    if (ctnStatus && !ctnStatus.has_allocation) {
+      applyItemTypeOnly();
+      message.warning('Allocate CTN first, then weights can be calculated.');
+      return;
+    }
+
+    try {
+      const weightsByWorkorder = {};
+      let perWeight = null;
+      let weightFailed = false;
+      let failMessage = '';
+
+      for (const workorderno of uniqueWorkorders) {
+        const sampleRow = poRows.find((row) => row.workorderno === workorderno);
+        if (!sampleRow) continue;
+
+        const result = await fetchWeightsForWorkorder(
+          form01Id,
+          workorderno,
+          value,
+          sampleRow.product_code,
+          sampleRow.wo_color
+        );
+
+        if (!result.ok) {
+          weightFailed = true;
+          failMessage =
+            result.message ||
+            `No label weight found for "${sampleRow.product_code}" / "${value}"`;
+          break;
+        }
+
+        weightsByWorkorder[workorderno] = result.weightsByCtn;
+        perWeight = result.perWeight;
+      }
+
+      if (weightFailed) {
+        message.warning(failMessage);
+        applyItemTypeOnly();
+        return;
+      }
+
+      setRows((prev) =>
+        applyWeightsToPoGroup(prev, poGroupKey, value, weightsByWorkorder)
+      );
+
+      const poLabel = record.po_number ? `PO ${record.po_number}` : 'this PO';
+      const refLabel = record.product_code ? ` / Ref ${record.product_code}` : '';
+      message.success(
+        `Item type applied to all ${poRows.length} row(s) for ${poLabel}${refLabel} (${perWeight}g per label)`
+      );
+      loadSummaryData(form01Id);
+      loadCartonDetailsData(form01Id);
+      loadShippingDetailsData(form01Id);
+    } catch (error) {
+      console.error(error);
+      message.error(error.response?.data?.detail || 'Failed to calculate weights');
+      applyItemTypeOnly();
+    }
   };
 
   const handleSave = async () => {
@@ -274,6 +423,11 @@ const PackingListFinalView = () => {
 
     if (!rows.length) {
       message.warning('No rows to save');
+      return;
+    }
+
+    if (ctnStatus && !ctnStatus.has_allocation) {
+      message.warning('Please allocate CTN numbers first, then select Item Type and Save.');
       return;
     }
 
@@ -310,7 +464,13 @@ const PackingListFinalView = () => {
       }
     } catch (error) {
       console.error(error);
-      message.error('Failed to save packing list');
+      const detail = error.response?.data?.detail;
+      const msg = typeof detail === 'string'
+        ? detail
+        : Array.isArray(detail)
+          ? detail.map((d) => d.msg || JSON.stringify(d)).join('; ')
+          : null;
+      message.error(msg || 'Failed to save packing list');
     } finally {
       setLoading(false);
     }
@@ -418,28 +578,16 @@ const PackingListFinalView = () => {
         width: 100,
         ellipsis: false,
         render: (value, record, index) => {
-          // Find if this is the first row for this CTN number
           const ctnNumber = record.ctn_number;
           const firstRowIndex = rows.findIndex(r => r.ctn_number === ctnNumber);
           const isFirstRowOfCTN = index === firstRowIndex;
 
-          // Only show input for the first row of each CTN
           if (isFirstRowOfCTN) {
             return (
-              <Input
-                type="number"
-                min="0"
-                step="0.01"
-                value={value ?? ''}
-                onChange={(e) => handleGrossWeightChange(e.target.value, ctnNumber)}
-                style={{ width: '100%' }}
-                placeholder="Wgt"
-              />
+              <span>{value != null && value !== '' ? Number(value).toFixed(2) : '-'}</span>
             );
-          } else {
-            // For other rows in the same CTN, just display the value
-            return <span>{value ?? '-'}</span>;
           }
+          return <span>-</span>;
         },
         onCell: (record, index) => {
           const rowSpan = getCTNRowSpan(record, index);
@@ -479,9 +627,17 @@ const PackingListFinalView = () => {
         title: 'Ref',
         dataIndex: 'product_code',
         key: 'product_code',
-        width: 110,
-        ellipsis: true,
-        render: (value) => <span style={{ whiteSpace: 'nowrap' }}>{value || '-'}</span>,
+        width: 280,
+        ellipsis: false,
+        onCell: () => ({ className: 'final-packing-ref-cell' }),
+        render: (value) => {
+          if (!value) return '-';
+          return (
+            <Tooltip title={value} placement="topLeft">
+              <span className="final-packing-ref-text">{value}</span>
+            </Tooltip>
+          );
+        },
       },
       {
         title: 'Color',
@@ -509,7 +665,7 @@ const PackingListFinalView = () => {
               placeholder="Select item type"
               value={value || undefined}
               style={{ width: '100%' }}
-              onChange={(val) => handleItemChange(val, record.po_number)}
+              onChange={(val) => handleItemChange(val, record)}
             >
               {options.map((option) => (
                 <Option key={option} value={option}>
@@ -731,7 +887,7 @@ const PackingListFinalView = () => {
                   }))}
                   columns={[
                     {
-                      title: 'REFERENCE',
+                      title: 'Item',
                       dataIndex: 'reference',
                       key: 'reference',
                       fixed: 'left',

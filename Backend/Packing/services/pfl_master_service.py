@@ -116,6 +116,7 @@ class PFLMasterService:
                     box_category = 'inner'
                     box_type = item.get('inner_box_size', '')  # e.g., 'Kandy', 'Small', 'Large'
                     dimension = item.get('inner_box_dimension', '')  # e.g., '20(H) * 25(W) * 30(L)'
+                    sub_box = item.get('inner_packing_method') or ''
                 elif 'Outer Box' in item_name_full:
                     box_category = 'outer'
                     box_type = item.get('outer_box_type', '')  # e.g., 'Large', 'Medium', 'Small'

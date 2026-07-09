@@ -343,6 +343,7 @@ const CreatingPackingListForm01 = ({ onBack, onSuccess, initialForm01Id = null }
   // Handle confirm button click
   const handleConfirm = async () => {
     setConfirmLoading(true);
+    const hide = message.loading('Saving work order details...', 0);
     try {
       const result = await confirmWorkorders(form01Id, workOrderDetails);
       if (result && result.success) {
@@ -372,6 +373,7 @@ const CreatingPackingListForm01 = ({ onBack, onSuccess, initialForm01Id = null }
       console.error('Error confirming work order items:', error);
       message.error(error.response?.data?.detail || 'Failed to confirm work order items');
     } finally {
+      hide();
       setConfirmLoading(false);
     }
   };

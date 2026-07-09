@@ -5,13 +5,13 @@ title Reporting Dashboard - Production (192.168.2.18)
 cd /d "%~dp0"
 
 echo Starting Backend (port 8010) - Production mode...
-start "Backend" /min cmd /k "cd /d "%~dp0Backend" && uvicorn main:app --host 0.0.0.0 --port 8010"
+start "Backend" /min cmd /k call "%~dp0scripts\run-backend-prod.bat"
 
 :: Wait for backend to initialize
 timeout /t 4 /nobreak >nul
 
 echo Starting Frontend (port 3000) - Production mode...
-start "Frontend" /min cmd /k "cd /d "%~dp0Frontend" && set REACT_APP_API_PORT=8010 && npm start"
+start "Frontend" /min cmd /k call "%~dp0scripts\run-frontend-prod.bat"
 
 echo.
 echo Production URLs (access from any device on network):

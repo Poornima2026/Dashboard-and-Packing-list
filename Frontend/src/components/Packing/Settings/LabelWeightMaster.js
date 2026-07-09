@@ -3,8 +3,9 @@ import { Table, Button, Modal, Form, Input, Select, Space, message, Popconfirm }
 import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import { API_ENDPOINTS } from '../../../config/api';
+import LabelReferenceSelect from '../common/LabelReferenceSelect';
 
-const DEFAULT_LABEL_TYPES = ['Stickers', 'Heatseal', 'paper', 'CARE LABEL', 'SWIFT ATTACH'];
+const DEFAULT_LABEL_TYPES = ['Stickers', 'Heatseal', 'paper', 'CARE LABEL', 'Main Label', 'RFID', 'SWIFT ATTACH'];
 
 const LabelWeightMaster = () => {
   const [items, setItems] = useState([]);
@@ -195,9 +196,9 @@ const LabelWeightMaster = () => {
           <Form.Item
             label="Reference"
             name="reference"
-            rules={[{ required: true, message: 'Please enter reference' }]}
+            rules={[{ required: true, message: 'Please select reference' }]}
           >
-            <Input placeholder="Enter reference" />
+            <LabelReferenceSelect />
           </Form.Item>
 
           <Form.Item

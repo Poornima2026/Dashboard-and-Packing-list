@@ -87,7 +87,7 @@ class Form01Response(BaseModel):
 
 class PackingListFinalRowInput(BaseModel):
     form01_id: int
-    header_id: int
+    header_id: Optional[int] = None
     workorderno: str
     main_workorder_no: Optional[str] = None  # Added for CTN grouping
     ctn_number: Optional[int] = None
@@ -108,4 +108,11 @@ class PackingListFinalRowInput(BaseModel):
 
 class PackingListFinalSaveRequest(BaseModel):
     rows: List[PackingListFinalRowInput]
+
+
+class PreviewWeightsRequest(BaseModel):
+    workorderno: str
+    item_type: str
+    product_code: Optional[str] = None
+    wo_color: Optional[str] = None
 

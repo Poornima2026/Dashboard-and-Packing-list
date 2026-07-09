@@ -7,6 +7,7 @@ import Dashboard from './components/Reporting/components/Dashboard';
 import PackingListDashboard from './components/Packing/PackingListDashboard';
 import MasterDataManagement from './components/Packing/MasterDataManagement';
 import PackingListFinalView from './components/Packing/PackingList/components/PackingListFinalView';
+import PowerBIPortal from './components/Reporting/components/PowerBIPortal';
 
 // Wrapper component to use navigate hook
 const LoginRoute = ({ user, onLoginSuccess }) => {
@@ -106,6 +107,18 @@ const App = () => {
               <Dashboard user={user} onLogout={handleLogout} />
             ) : (
               <Navigate to="/" replace />
+            )
+          }
+        />
+
+        {/* Power BI Portal */}
+        <Route
+          path="/power-bi"
+          element={
+            user ? (
+              <PowerBIPortal user={user} onLogout={handleLogout} />
+            ) : (
+              <Navigate to="/login" replace />
             )
           }
         />

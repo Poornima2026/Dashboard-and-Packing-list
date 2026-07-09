@@ -4,6 +4,7 @@ uvicorn
 pymysql
 pandas
 openpyxl
+python-calamine
 python-dotenv
 xlsxwriter
 sqlalchemy

@@ -6,7 +6,8 @@ from Packing.models.form01 import (
     Form01Update,
     CustomerAddressCreate,
     WorkOrderConfirmRequest,
-    PackingListFinalSaveRequest
+    PackingListFinalSaveRequest,
+    PreviewWeightsRequest,
 )
 from Packing.services.packing_list_service import (
     insert_packing_list,
@@ -18,6 +19,7 @@ from Packing.services.pfl_master_service import pfl_master_service
 from Packing.services.form01_service import (
     create_form01,
     update_form01,
+    delete_form01_completely,
     get_all_form01,
     get_form01_by_id,
     create_customer_address,
@@ -30,14 +32,19 @@ from Packing.services.workorder_service import (
 )
 from Packing.services.workorder_service_clean import (
     save_confirmed_workorder_items_clean,
-    get_confirmed_workorder_items_clean
+    get_confirmed_workorder_items_clean,
+    recalculate_inner_boxes_for_form01,
+    ensure_workorder_items_from_form01,
 )
 from database import get_packinglist_connection
 from utils.excel_exporter import generate_excel
 from Packing.services.final_packing_list_service import (
     get_final_packing_list,
+    get_final_packing_list_full,
+    get_ctn_allocation_status_data,
     save_final_packing_list,
     export_final_packing_list,
+    preview_ctn_weights_for_workorder,
     calculate_summary,
     calculate_carton_details,
     get_shipping_details,
@@ -46,8 +53,10 @@ from Packing.services.final_packing_list_service import (
 from Packing.services.master_data_view_service import (
     get_all_master_data_with_items,
     get_master_data_summary,
-    delete_master_data
+    delete_master_data,
+    update_master_data
 )
+from Packing.services.label_reference_service import search_label_reference_names
 from typing import Optional
 import tempfile
 from datetime import datetime
@@ -185,10 +194,10 @@ def create_export_pfl_packing_list(data: ExportPFLRequest):
         # Prepare data for PFL Master
         packing_list_data = {
             'form_type': data.form_type,
-            'customer_id': data.customer_id,  # Add customer_id
+            'customer_id': data.customer_id,
             'customer_name': data.customer_name,
             'reference_no': data.reference_no,
-            'department': 'PFL',
+            'department': data.department or 'PFL',
             'items': [item.dict() for item in data.items],
             'remarks': data.remarks,
             'created_by': data.created_by or 'system'
@@ -344,6 +353,24 @@ def _update_form01_impl(form01_id: int, data: Form01Update):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error updating Form 01: {str(e)}")
 
+@router.delete("/form01/{form01_id}")
+def delete_form01_entry(form01_id: int):
+    """Delete a Form 01 entry and every related row across all tables."""
+    try:
+        deletions = delete_form01_completely(form01_id)
+        if deletions.get('packing_list_form01', 0) == 0:
+            raise HTTPException(status_code=404, detail=f"Form 01 #{form01_id} not found")
+        total = sum(deletions.values())
+        return {
+            "success": True,
+            "message": f"Deleted Form 01 #{form01_id} and {total - 1} related rows across all tables",
+            "deletions": deletions,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error deleting Form 01: {str(e)}")
+
 @router.get("/form01/all")
 def get_all_form01_entries():
     """Get all Form 01 entries"""
@@ -492,6 +519,39 @@ def get_form01_final_packing_list(form01_id: int):
             status_code=500, 
             detail=f"Error loading final packing list: {error_msg}. Check logs/backend_error.log for details."
         )
+
+
+@router.get("/form01/{form01_id}/final/full")
+def get_form01_final_packing_list_full(form01_id: int):
+    """Combined final packing list payload (rows + summary + carton + shipping + CTN status)."""
+    try:
+        data = get_final_packing_list_full(form01_id)
+        return {"success": True, "data": data}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error loading final packing list: {str(e)}",
+        )
+
+
+@router.post("/form01/{form01_id}/final/preview-weights")
+def preview_form01_weights(form01_id: int, payload: PreviewWeightsRequest):
+    """Calculate gross/net per CTN from Label Weight Master when item type is selected."""
+    try:
+        result = preview_ctn_weights_for_workorder(
+            form01_id,
+            payload.workorderno,
+            payload.item_type,
+            payload.product_code,
+            payload.wo_color,
+        )
+        if not result.get('success'):
+            return {"success": False, "message": result.get('message'), "data": result}
+        return {"success": True, "data": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error calculating weights: {str(e)}")
 
 
 @router.post("/form01/{form01_id}/final")
@@ -650,32 +710,10 @@ def get_workorders_summary(workorder_numbers: list[str]):
 
 @router.post("/workorders/confirm-v2")
 async def confirm_workorder_items_v2(request: Request):
-    """NEW ENDPOINT - Save confirmed work order items - ALWAYS SUCCEEDS"""
-    import sys
-    import io
-    import os
+    """Save confirmed work order items for a Form 01."""
     import json
-    import traceback
-
-    # CRITICAL: Disable ALL traceback formatting to prevent Unicode errors
-    traceback.print_exc = lambda *args, **kwargs: None
-
-    # Set environment to suppress all Unicode errors
-    os.environ['PYTHONIOENCODING'] = 'utf-8:replace'
-
-    # Completely suppress all output during this operation
-    old_stdout = sys.stdout
-    old_stderr = sys.stderr
-    null_stream = io.StringIO()
-    sys.stdout = null_stream
-    sys.stderr = null_stream
-
-    form01_id = None
-    workorder_items = []
-    items_saved = 0
 
     try:
-        # Get raw body and parse manually to avoid Pydantic validation errors
         body_bytes = await request.body()
         body_str = body_bytes.decode('utf-8', errors='replace')
         data = json.loads(body_str)
@@ -683,54 +721,63 @@ async def confirm_workorder_items_v2(request: Request):
         form01_id = data.get('form01_id')
         workorder_items = data.get('workorder_items', [])
 
-        # Validation
         if not form01_id:
-            sys.stdout = old_stdout
-            sys.stderr = old_stderr
             return JSONResponse(
-                status_code=200,  # Return 200 even for validation errors
+                status_code=200,
                 content={
                     "success": False,
                     "message": "Form 01 ID is required",
-                    "items_saved": 0
-                }
+                    "items_saved": 0,
+                },
             )
 
         if not workorder_items:
-            sys.stdout = old_stdout
-            sys.stderr = old_stderr
             return JSONResponse(
-                status_code=200,  # Return 200 even for validation errors
+                status_code=200,
                 content={
                     "success": False,
                     "message": "Work order items are required",
-                    "items_saved": 0
-                }
+                    "items_saved": 0,
+                },
             )
 
-        # Save items
         items_saved = save_confirmed_workorder_items_clean(form01_id, workorder_items)
+        if items_saved <= 0:
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "success": False,
+                    "message": "No work order items were saved",
+                    "items_saved": 0,
+                },
+            )
 
-    except:
-        # Completely ignore all errors
-        pass
-    finally:
-        # ALWAYS restore output
-        try:
-            sys.stdout = old_stdout
-            sys.stderr = old_stderr
-        except:
-            pass
-
-    # ALWAYS return success
-    return JSONResponse(
-        status_code=200,
-        content={
-            "success": True,
-            "message": "Work order items saved successfully",
-            "items_saved": items_saved if items_saved > 0 else len(workorder_items)
-        }
-    )
+        return JSONResponse(
+            status_code=200,
+            content={
+                "success": True,
+                "message": f"Work order items saved successfully ({items_saved} rows)",
+                "items_saved": items_saved,
+            },
+        )
+    except ValueError as e:
+        return JSONResponse(
+            status_code=200,
+            content={
+                "success": False,
+                "message": str(e),
+                "items_saved": 0,
+            },
+        )
+    except Exception as e:
+        return JSONResponse(
+            status_code=200,
+            content={
+                "success": False,
+                "message": f"Error saving work order items: {str(e)}",
+                "items_saved": 0,
+            },
+        )
 
 
 @router.post("/workorders/confirm")
@@ -738,6 +785,37 @@ async def confirm_workorder_items(request: Request):
     """OLD ENDPOINT - Redirect to new endpoint"""
     # Just redirect to the new v2 endpoint
     return await confirm_workorder_items_v2(request)
+
+
+@router.post("/form01/{form01_id}/recalculate-inner-boxes")
+def recalculate_inner_boxes(form01_id: int):
+    """Recalculate roll/box counts for confirmed work order rows (e.g. after master fix)."""
+    try:
+        updated = recalculate_inner_boxes_for_form01(form01_id)
+        return {"success": True, "message": f"Recalculated {updated} work order row(s)", "updated": updated}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+def _ctn_allocation_response(form01_id: int, ctn_result: dict, include_full: bool = False) -> dict:
+    """Build allocate/reallocate response; full page payload is optional (slow)."""
+    from Packing.services.final_packing_list_service import (
+        _delete_saved_final_rows,
+        get_final_packing_list_full,
+    )
+
+    _delete_saved_final_rows(form01_id)
+    payload = {
+        "total_ctns": ctn_result.get("total_ctns", 0),
+        "total_items_updated": ctn_result.get("total_items_updated", 0),
+    }
+    if include_full:
+        payload["full"] = get_final_packing_list_full(form01_id)
+    return {
+        "success": True,
+        "message": ctn_result.get("message", "CTN allocation completed successfully"),
+        "data": payload,
+    }
 
 
 @router.post("/form01/{form01_id}/allocate-ctn")
@@ -753,34 +831,18 @@ def allocate_ctn_for_form01(form01_id: int):
         from database import get_packinglist_connection
         from Packing.services.ctn_allocation_service import calculate_and_assign_ctn_dimensions
 
-        # Check if work order items exist
-        conn = get_packinglist_connection()
-        try:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    "SELECT COUNT(*) as count FROM packing_list_workorder_items WHERE form01_id = %s",
-                    (form01_id,)
-                )
-                result = cursor.fetchone()
-                if not result or result['count'] == 0:
-                    raise HTTPException(
-                        status_code=404,
-                        detail="No work order items found. Please confirm work orders first."
-                    )
-        finally:
-            conn.close()
+        items_count = ensure_workorder_items_from_form01(form01_id)
+        if items_count == 0:
+            raise HTTPException(
+                status_code=404,
+                detail="No work order items found. Please confirm work orders first.",
+            )
 
         # Perform CTN allocation
         ctn_result = calculate_and_assign_ctn_dimensions(form01_id)
-
-        return {
-            "success": True,
-            "message": ctn_result.get('message', 'CTN allocation completed successfully'),
-            "data": {
-                "total_ctns": ctn_result.get('total_ctns', 0),
-                "total_items_updated": ctn_result.get('total_items_updated', 0)
-            }
-        }
+        if ctn_result.get('status') == 'error':
+            raise HTTPException(status_code=400, detail=ctn_result.get('message', 'CTN allocation failed'))
+        return _ctn_allocation_response(form01_id, ctn_result, include_full=False)
     except HTTPException:
         raise
     except Exception as e:
@@ -797,40 +859,21 @@ def reallocate_ctn_for_form01(form01_id: int):
     - GROUP 2: "Same as Order included" (Scenarios 03 & 04)
     """
     try:
-        from database import get_packinglist_connection
         from Packing.services.ctn_allocation_service import calculate_and_assign_ctn_dimensions
 
-        conn = get_packinglist_connection()
-        try:
-            with conn.cursor() as cursor:
-                # Clear existing CTN allocations
-                cursor.execute(
-                    """
-                    UPDATE packing_list_workorder_items
-                    SET ctn_no = NULL,
-                        outer_box_type = NULL,
-                        dimension_h = NULL,
-                        dimension_w = NULL,
-                        dimension_l = NULL
-                    WHERE form01_id = %s
-                    """,
-                    (form01_id,)
-                )
-                conn.commit()
-        finally:
-            conn.close()
+        items_count = ensure_workorder_items_from_form01(form01_id)
+        if items_count == 0:
+            raise HTTPException(
+                status_code=404,
+                detail="No work order items found. Please confirm work orders first.",
+            )
 
-        # Perform CTN allocation
-        ctn_result = calculate_and_assign_ctn_dimensions(form01_id)
-
-        return {
-            "success": True,
-            "message": ctn_result.get('message', 'CTN re-allocation completed successfully'),
-            "data": {
-                "total_ctns": ctn_result.get('total_ctns', 0),
-                "total_items_updated": ctn_result.get('total_items_updated', 0)
-            }
-        }
+        ctn_result = calculate_and_assign_ctn_dimensions(form01_id, clear_first=True)
+        if ctn_result.get('status') == 'error':
+            raise HTTPException(status_code=400, detail=ctn_result.get('message', 'CTN allocation failed'))
+        return _ctn_allocation_response(form01_id, ctn_result, include_full=False)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error re-allocating CTN: {str(e)}")
 
@@ -842,52 +885,10 @@ def get_ctn_allocation_status(form01_id: int):
     Returns status and count of allocated CTNs
     """
     try:
-        conn = get_packinglist_connection()
-        try:
-            with conn.cursor() as cursor:
-                # Check if any items have CTN allocated
-                cursor.execute(
-                    """
-                    SELECT
-                        COUNT(*) as total_items,
-                        COUNT(ctn_no) as allocated_items,
-                        MAX(ctn_no) as max_ctn
-                    FROM packing_list_workorder_items
-                    WHERE form01_id = %s
-                    """,
-                    (form01_id,)
-                )
-                result = cursor.fetchone()
-
-                if not result or result['total_items'] == 0:
-                    return {
-                        "success": True,
-                        "data": {
-                            "has_allocation": False,
-                            "total_items": 0,
-                            "allocated_items": 0,
-                            "total_ctns": 0,
-                            "message": "No work order items found"
-                        }
-                    }
-
-                total_items = result['total_items']
-                allocated_items = result['allocated_items'] or 0
-                max_ctn = result['max_ctn'] or 0
-                has_allocation = allocated_items > 0
-
-                return {
-                    "success": True,
-                    "data": {
-                        "has_allocation": has_allocation,
-                        "total_items": total_items,
-                        "allocated_items": allocated_items,
-                        "total_ctns": max_ctn,
-                        "message": f"{max_ctn} cartons allocated" if has_allocation else "CTN not allocated yet"
-                    }
-                }
-        finally:
-            conn.close()
+        return {
+            "success": True,
+            "data": get_ctn_allocation_status_data(form01_id),
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error checking CTN status: {str(e)}")
 
@@ -1079,17 +1080,35 @@ def get_outer_box_dimensions_api():
 
 # ==================== MASTER DATA VIEW ENDPOINTS ====================
 
+@router.get("/label-references")
+def get_label_reference_names(search: Optional[str] = "", limit: int = 100):
+    """Searchable label reference names from visitorpass.labelreferences.name"""
+    try:
+        names = search_label_reference_names(search or "", limit)
+        return {
+            "success": True,
+            "data": names,
+            "count": len(names),
+        }
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error fetching label references: {str(e)}",
+        )
+
+
 @router.get("/master-data/view")
 def get_master_data_view(
     customer_id: Optional[int] = None,
-    reference_no: Optional[str] = None
+    reference_no: Optional[str] = None,
+    department_code: Optional[str] = None
 ):
     """
     Get all saved master data with their associated items (inner and outer boxes)
     Returns master data from packing_list_master and packing_list_items tables
     """
     try:
-        master_data = get_all_master_data_with_items(customer_id, reference_no)
+        master_data = get_all_master_data_with_items(customer_id, reference_no, department_code)
         return {
             "success": True,
             "data": master_data,
@@ -1110,6 +1129,42 @@ def get_master_data_summary_api():
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error fetching master data summary: {str(e)}")
+
+
+@router.put("/master-data/{master_id}")
+def update_master_data_api(master_id: int, data: ExportPFLRequest):
+    """Update a master data record and its box items"""
+    try:
+        packing_list_data = {
+            'form_type': data.form_type,
+            'customer_id': data.customer_id,
+            'customer_name': data.customer_name,
+            'reference_no': data.reference_no,
+            'department': data.department or 'PFL',
+            'items': [item.dict() for item in data.items],
+            'remarks': data.remarks,
+            'created_by': data.created_by or 'system'
+        }
+
+        updated = update_master_data(master_id, packing_list_data)
+        if not updated:
+            raise HTTPException(status_code=404, detail="Master data not found")
+
+        return {
+            "success": True,
+            "message": "Master data updated successfully",
+            "data": {
+                "master_id": master_id,
+                "customer_name": data.customer_name,
+                "reference_no": data.reference_no,
+                "department": data.department,
+                "items_count": len(data.items)
+            }
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error updating master data: {str(e)}")
 
 
 @router.delete("/master-data/{master_id}")

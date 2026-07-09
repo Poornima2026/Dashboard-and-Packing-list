@@ -4,13 +4,16 @@ title Reporting Dashboard - Local
 cd /d "%~dp0"
 
 echo Starting Backend (port 8010) - uses SERVER database...
-start "Backend" /min cmd /k "cd /d "%~dp0Backend" && uvicorn main:app --host 127.0.0.1 --port 8010"
+echo Stopping any old backend on port 8010 first...
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":8010" ^| findstr "LISTENING"') do taskkill /F /PID %%a >nul 2>&1
+timeout /t 2 /nobreak >nul
+start "Backend" /min cmd /k call "%~dp0scripts\run-backend-local.bat"
 
 :: Wait for backend to initialize
 timeout /t 4 /nobreak >nul
 
 echo Starting Frontend (port 3000) - Localhost mode...
-start "Frontend" /min cmd /k "cd /d "%~dp0Frontend" && set REACT_APP_API_PORT=8010 && npm start"
+start "Frontend" /min cmd /k call "%~dp0scripts\run-frontend-local.bat"
 
 echo.
 echo Local URLs (Backend+Frontend local | Database: server):

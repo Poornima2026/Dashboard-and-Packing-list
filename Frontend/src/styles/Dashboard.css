@@ -156,6 +156,22 @@
   transition: none !important;
 }
 
+/* Ref column — show full reference text */
+.final-packing-list-table .final-packing-ref-cell {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  min-width: 240px !important;
+  max-width: 320px !important;
+}
+
+.final-packing-list-table .final-packing-ref-text {
+  display: inline-block;
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.4;
+}
+
 /* Hide React error overlay for ResizeObserver errors */
 body > div[style*="position: fixed"][style*="z-index: 9999"] {
   display: none !important;

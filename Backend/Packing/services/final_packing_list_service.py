@@ -1,8 +1,109 @@
 from database import get_packinglist_connection
 from typing import List, Dict, Any, Tuple, Optional
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 import pandas as pd
+
+from Packing.services.packing_weight_utils import (
+    INNER_BOX_EMPTY_WEIGHT_GM,
+    get_inner_packaging_empty_weight_gm,
+)
+from Packing.services.workorder_service import get_workorder_details
+from Packing.services.flds_service import resolve_display_colour, get_workorders_missing_flds
+from Packing.services.qty_wise_ctn_service import is_rfid_allocation
+from Packing.services.master_lookup_service import resolve_packing_list_master
+
+_header_id_cache: Dict[Tuple[int, str], int] = {}
+
+_preview_cache_var: ContextVar[Optional[Dict[int, Dict[str, Any]]]] = ContextVar(
+    "packing_preview_cache", default=None
+)
+
+
+@contextmanager
+def preview_cache_scope():
+    """Avoid rebuilding the same packing list preview multiple times per request."""
+    token = _preview_cache_var.set({})
+    try:
+        yield
+    finally:
+        _preview_cache_var.reset(token)
+
+
+def _resolve_header_id(
+    form01_id: int,
+    workorderno: Optional[str],
+    cursor,
+    provided: Optional[int] = None,
+) -> Optional[int]:
+    """Resolve visitorpass header_id for a work order (required by packing_list_final_rows)."""
+    if provided is not None:
+        try:
+            return int(provided)
+        except (TypeError, ValueError):
+            pass
+    wo = str(workorderno or '').strip()
+    if not wo:
+        return None
+    cache_key = (form01_id, wo)
+    if cache_key in _header_id_cache:
+        return _header_id_cache[cache_key]
+    cursor.execute(
+        """
+        SELECT header_id FROM packing_list_workorder_items
+        WHERE form01_id = %s AND workorderno = %s AND header_id IS NOT NULL
+        LIMIT 1
+        """,
+        (form01_id, wo),
+    )
+    row = cursor.fetchone()
+    if row and row.get('header_id') is not None:
+        hid = int(row['header_id'])
+        _header_id_cache[cache_key] = hid
+        return hid
+    try:
+        details = get_workorder_details([wo])
+        if details and details[0].get('header_id') is not None:
+            hid = int(details[0]['header_id'])
+            _header_id_cache[cache_key] = hid
+            return hid
+    except Exception:
+        pass
+    return None
+
+
+def _should_split_preview_row_by_colour(
+    form01_id: int,
+    product_code: Optional[str],
+    item: Dict[str, Any],
+) -> bool:
+    """
+    Offset-only: separate final rows by colour within each CTN.
+    Sizes are summed per (CTN, WO, colour) — never across cartons.
+    """
+    product = str(product_code or item.get('product_code') or '').strip()
+    if not product:
+        return False
+    master = resolve_packing_list_master(form01_id, product)
+    if not master or master.get('department_code') != 'OFFSET':
+        return False
+    return bool(str(item.get('wo_color') or '').strip())
+
+
+def _preview_row_group_key(
+    form01_id: int,
+    item: Dict[str, Any],
+) -> Tuple[Any, ...]:
+    workorderno = item.get('workorderno')
+    ctn_no = item.get('ctn_no')
+    if workorderno and _should_split_preview_row_by_colour(
+        form01_id, item.get('product_code'), item
+    ):
+        colour = str(item.get('wo_color') or '').strip()
+        return (ctn_no, workorderno, colour)
+    return (ctn_no, workorderno, None)
 
 # Windows consoles can choke on emoji prints; make prints safe.
 _builtin_print = print
@@ -29,7 +130,6 @@ print = _safe_print
 import tempfile
 from fastapi.responses import FileResponse
 import re
-from .workorder_service import get_workorder_details
 from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
 from openpyxl.drawing.image import Image as XLImage
@@ -44,7 +144,7 @@ SIZE_PRIORITY = [
     "30", "32", "34", "36", "38", "40", "42", "44"
 ]
 
-ITEM_OPTIONS_DEFAULT = ["Stickers", "Heatseal", "paper", "CARE LABEL", "SWIFT ATTACH"]
+ITEM_OPTIONS_DEFAULT = ["Stickers", "Heatseal", "paper", "CARE LABEL", "Main Label", "RFID", "SWIFT ATTACH"]
 
 
 def get_item_options() -> List[str]:
@@ -534,6 +634,15 @@ def _sort_sizes(sizes: List[str]) -> List[str]:
     return sorted(sizes, key=get_sort_key)
 
 
+def _format_ctn_display(ctn_no: Any) -> Any:
+    if ctn_no is None:
+        return None
+    try:
+        return str(int(ctn_no)).zfill(2)
+    except (TypeError, ValueError):
+        return ctn_no
+
+
 def _format_row(row: Dict[str, Any], size_columns: List[str]) -> Dict[str, Any]:
     # Ensure product_code and wo_color are not None - use empty string if missing
     product_code = row.get('product_code') or ''
@@ -557,7 +666,7 @@ def _format_row(row: Dict[str, Any], size_columns: List[str]) -> Dict[str, Any]:
         'main_workorder_no': row.get('main_workorder_no'),
         'salesorderno': row.get('salesorderno'),
         'ctn_number': row.get('ctn_number'),
-        'ctn_display': row.get('ctn_display') or row.get('ctn_number'),
+        'ctn_display': _format_ctn_display(row.get('ctn_display') or row.get('ctn_number')),
         'dimension_l': row.get('dimension_l'),
         'dimension_w': row.get('dimension_w'),
         'dimension_h': row.get('dimension_h'),
@@ -873,9 +982,28 @@ def _build_packing_list_from_ctn_data(form01_id: int, items: List[Dict[str, Any]
                 grand_total = recalculated_total
             
             # Create row with CTN data from database
+            header_id = template.get('header_id')
+            if not header_id:
+                for item in workorder_items:
+                    if item.get('header_id'):
+                        header_id = item.get('header_id')
+                        break
+            if not header_id:
+                try:
+                    hdr_conn = get_packinglist_connection()
+                    try:
+                        with hdr_conn.cursor() as hdr_cursor:
+                            header_id = _resolve_header_id(
+                                form01_id, workorderno, hdr_cursor, header_id
+                            )
+                    finally:
+                        hdr_conn.close()
+                except Exception:
+                    pass
+
             row_data = {
                 'form01_id': form01_id,
-                'header_id': template.get('header_id'),
+                'header_id': header_id,
                 'workorderno': workorderno,
                 'main_workorder_no': template.get('main_workorder_no'),
                 'salesorderno': salesorderno,  # Use the fetched/enriched salesorderno
@@ -884,6 +1012,10 @@ def _build_packing_list_from_ctn_data(form01_id: int, items: List[Dict[str, Any]
                 'dimension_w': dimension_w,
                 'dimension_h': dimension_h,
                 'outer_box_type': outer_box_type,
+                'inner_box_type': template.get('inner_box_type'),
+                'inner_box_total': sum(
+                    int(i.get('inner_box_count') or 0) for i in workorder_items
+                ),
                 'net_weight': None,
                 'gross_weight': None,
                 'po_number': template.get('ponumber'),
@@ -908,6 +1040,8 @@ def _build_packing_list_from_ctn_data(form01_id: int, items: List[Dict[str, Any]
 
     # Sort rows by CTN number, then by workorderno
     rows.sort(key=lambda r: (r.get('ctn_number') or 0, r.get('workorderno') or ''))
+    
+    _apply_weights_from_label_master(form01_id, rows)
     
     # Get unique CTN numbers (filter out None values)
     ctn_numbers = sorted(set(r.get('ctn_number') for r in rows if r.get('ctn_number') is not None))
@@ -954,6 +1088,17 @@ def build_packing_list_preview(form01_id: int) -> Dict[str, Any]:
     5. Calculate grand_total = sum of all size quantities for that work order
     6. CTN allocation and dimensions will be implemented later
     """
+    cache = _preview_cache_var.get()
+    if cache is not None and form01_id in cache:
+        return cache[form01_id]
+
+    result = _build_packing_list_preview_impl(form01_id)
+    if cache is not None:
+        cache[form01_id] = result
+    return result
+
+
+def _build_packing_list_preview_impl(form01_id: int) -> Dict[str, Any]:
     print(f"🏗️  Building packing list preview for form01_id={form01_id}")
 
     items = _fetch_workorder_items(form01_id)
@@ -1012,42 +1157,57 @@ def build_packing_list_preview(form01_id: int) -> Dict[str, Any]:
     print(f"📏 Found {len(size_columns)} unique sizes: {size_columns}")
     print(f"📏 Size columns (normalized): {[str(s) for s in size_columns]}")
 
-    # Step 2: Group items by (ctn_no, workorderno) to create one row per CTN+Workorder
-    # This ensures all sizes for the same CTN and workorder are combined into one row
+    # Step 2: Group preview rows.
+    # Default: one row per (CTN, workorderno).
+    # Offset colour-split: one row per (CTN, workorderno, wo_color) — sizes summed
+    # only within that carton, so each row stays within outer box capacity (~20000).
     ctn_workorder_groups = defaultdict(list)
     for item in items:
-        workorderno = item.get('workorderno')
-        ctn_no = item.get('ctn_no')
-        if workorderno:
-            # Group by (ctn_no, workorderno) - items with same CTN and workorder go together
-            group_key = (ctn_no, workorderno)
+        if item.get('workorderno'):
+            group_key = _preview_row_group_key(form01_id, item)
             ctn_workorder_groups[group_key].append(item)
 
-    print(f"📋 Grouped into {len(ctn_workorder_groups)} (CTN, workorder) combinations")
+    print(f"📋 Grouped into {len(ctn_workorder_groups)} preview row combinations")
 
-    # Step 3: Build rows - one row per (CTN, workorder) combination
+    # Batch-fetch missing WO header fields once (avoid per-row visitorpass calls)
+    wo_details_cache: Dict[str, Dict[str, Any]] = {}
+    wos_needing_details = sorted({
+        str(items[0].get('workorderno') or '')
+        for items in ctn_workorder_groups.values()
+        if items and (
+            not items[0].get('product_code') or not items[0].get('wo_color')
+        )
+    } - {''})
+    if wos_needing_details:
+        try:
+            for detail in get_workorder_details(wos_needing_details):
+                wo_no = detail.get('workorderno')
+                if wo_no:
+                    wo_details_cache[str(wo_no)] = detail
+        except Exception as e:
+            print(f"⚠️  Error batch-fetching work order details: {e}")
+
+    # Step 3: Build rows - one row per group
     rows = []
-    # Sort with None-safe key: None values go to the end
-    # Handle None for both ctn_no (x[0]) and workorderno (x[1])
-    # Use explicit None checks and type conversion to avoid comparing None with int/str
-    def sort_key(x):
-        # Handle ctn_no (x[0]) - convert None to 0, ensure it's an int
-        if x[0] is None:
+    def sort_key(entry):
+        group = entry[0]
+        ctn_no, workorderno, colour = group
+        if ctn_no is None:
             ctn_val = 0
         else:
             try:
-                ctn_val = int(x[0]) if isinstance(x[0], (int, str)) else 0
+                ctn_val = int(ctn_no) if isinstance(ctn_no, (int, str)) else 0
             except (ValueError, TypeError):
                 ctn_val = 0
-        # Handle workorderno (x[1]) - convert None to empty string, ensure it's a string
-        if x[1] is None:
-            wo_val = ''
-        else:
-            wo_val = str(x[1]) if x[1] is not None else ''
-        return (x[0] is None, ctn_val, x[1] is None, wo_val)
-    for (ctn_no, workorderno), group_items in sorted(ctn_workorder_groups.items(), key=sort_key):
+        wo_val = str(workorderno or '') if workorderno is not None else ''
+        colour_val = str(colour or '')
+        return (ctn_no is None, ctn_val, wo_val, colour_val)
+
+    for group_key, group_items in sorted(ctn_workorder_groups.items(), key=sort_key):
         if not group_items:
             continue
+
+        ctn_no, workorderno, group_colour = group_key
 
         template = group_items[0]
 
@@ -1055,18 +1215,23 @@ def build_packing_list_preview(form01_id: int) -> Dict[str, Any]:
         product_code = template.get('product_code')
         wo_color = template.get('wo_color')
         if not product_code or not wo_color:
-            try:
-                wo_details = get_workorder_details([workorderno])
-                if wo_details:
-                    wo_detail = wo_details[0]
-                    if not product_code:
-                        product_code = wo_detail.get('product_code')
-                    if not wo_color:
-                        wo_color = wo_detail.get('wo_color')
-            except Exception as e:
-                print(f"⚠️  Error fetching work order details for {workorderno}: {e}")
+            wo_detail = wo_details_cache.get(str(workorderno or ''))
+            if wo_detail:
+                if not product_code:
+                    product_code = wo_detail.get('product_code')
+                if not wo_color:
+                    wo_color = wo_detail.get('wo_color')
 
-        # Step 4: Aggregate quantities by size_no for this CTN+workorder combination
+        if group_colour:
+            wo_color = group_colour
+        else:
+            wo_color = resolve_display_colour(
+                group_items, form01_id, product_code or '', workorderno, wo_color or ''
+            )
+
+        ctn_display = _format_ctn_display(ctn_no)
+
+        # Step 4: Aggregate quantities by size_no for this group
         # Normalize sizes so "L/" and "L", "XL/" and "xL" are combined into one column
         size_data = {}
         for item in group_items:
@@ -1088,11 +1253,6 @@ def build_packing_list_preview(form01_id: int) -> Dict[str, Any]:
         # Step 5: Calculate grand_total = sum of all size quantities
         grand_total = sum(size_data.values())
 
-        # Debug: Print size_data to verify
-        print(f"   CTN {ctn_no}, Work Order {workorderno}: {len(size_data)} sizes, Grand Total = {grand_total}")
-        if size_data:
-            print(f"      Size breakdown: {size_data}")
-
         # Extract dimensions, outer_box_type, and outer_box_weight from items
         # (all items in same CTN+workorder should have same values)
         dimension_h = None
@@ -1101,11 +1261,7 @@ def build_packing_list_preview(form01_id: int) -> Dict[str, Any]:
         outer_box_type = None
         outer_box_weight = None
 
-        print(f"      🔍 Extracting dimensions from {len(group_items)} items...")
-        for i, item in enumerate(group_items):
-            if i == 0:  # Debug first item
-                print(f"         Item 0: dimension_h={item.get('dimension_h')}, dimension_w={item.get('dimension_w')}, dimension_l={item.get('dimension_l')}, outer_box_type={item.get('outer_box_type')}, outer_box_weight={item.get('outer_box_weight')}, ctn_no={item.get('ctn_no')}")
-
+        for item in group_items:
             if item.get('dimension_h') is not None and dimension_h is None:
                 dimension_h = item.get('dimension_h')
             if item.get('dimension_w') is not None and dimension_w is None:
@@ -1116,8 +1272,6 @@ def build_packing_list_preview(form01_id: int) -> Dict[str, Any]:
                 outer_box_type = item.get('outer_box_type')
             if item.get('outer_box_weight') is not None and outer_box_weight is None:
                 outer_box_weight = item.get('outer_box_weight')
-
-        print(f"      ✅ Extracted: CTN={ctn_no}, Dimensions={dimension_h}x{dimension_w}x{dimension_l}, Outer Box={outer_box_type}, Weight={outer_box_weight} kg")
 
         # Convert outer_box_weight to float, default to 0.0 if None
         outer_box_weight = float(outer_box_weight) if outer_box_weight is not None else 0.0
@@ -1133,7 +1287,7 @@ def build_packing_list_preview(form01_id: int) -> Dict[str, Any]:
             'main_workorder_no': template.get('main_workorder_no'),
             'salesorderno': template.get('salesorderno'),
             'ctn_number': ctn_no,
-            'ctn_display': ctn_no,  # Add ctn_display for UI
+            'ctn_display': ctn_display,
             'dimension_l': dimension_l,
             'dimension_w': dimension_w,
             'dimension_h': dimension_h,
@@ -1152,10 +1306,13 @@ def build_packing_list_preview(form01_id: int) -> Dict[str, Any]:
 
     # Sort rows by CTN number, then by workorderno
     # Fix: Don't use .keys() in sort key as it's not sortable
-    rows.sort(key=lambda r: (r.get('ctn_number') or 999, r.get('workorderno') or ''))
+    rows.sort(key=lambda r: (
+        r.get('ctn_number') if isinstance(r.get('ctn_number'), (int, float)) else 999,
+        r.get('workorderno') or '',
+        r.get('wo_color') or '',
+    ))
 
-    # Gross and net weight are NOT calculated in preview - they only appear after user
-    # selects Item Type and saves. Leave gross_weight and net_weight as None here.
+    _apply_weights_from_label_master(form01_id, rows)
 
     print(f"✅ Built {len(rows)} rows with size breakdown and grand totals")
     print(f"📊 Size columns: {size_columns}")
@@ -1196,6 +1353,136 @@ def build_packing_list_preview(form01_id: int) -> Dict[str, Any]:
     }
 
 
+def _apply_weights_from_label_master(form01_id: int, rows: List[Dict[str, Any]]) -> None:
+    """Fill gross/net on preview rows when item_type is already set (e.g. from workorder items)."""
+    if not rows:
+        return
+    conn = get_packinglist_connection()
+    try:
+        with conn.cursor() as cursor:
+            for row in rows:
+                item_type = row.get('item_type')
+                ctn_no = row.get('ctn_number')
+                if not item_type or ctn_no is None or row.get('gross_weight') is not None:
+                    continue
+                lookup_pc = _product_code_for_label_lookup(
+                    row.get('product_code') or '', row.get('wo_color')
+                )
+                per_weight = _get_label_weight_from_master(
+                    lookup_pc or row.get('product_code') or '', item_type, cursor
+                )
+                if per_weight is None:
+                    continue
+                outer_kg = float(row.get('outer_box_weight') or 0)
+                gross = _calculate_gross_weight_for_ctn(
+                    form01_id, ctn_no, outer_kg, cursor,
+                    per_label_weight_gm=float(per_weight),
+                )
+                if gross is not None:
+                    row['gross_weight'] = round(gross, 2)
+                    row['net_weight'] = round(max(0.0, gross - outer_kg), 2)
+    finally:
+        conn.close()
+
+
+def _workorder_ctn_signature(form01_id: int) -> Dict[str, Tuple[Any, Any, Any, Any]]:
+    """Per-WO CTN + dimensions from packing_list_workorder_items."""
+    conn = get_packinglist_connection()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT workorderno,
+                       MIN(ctn_no) AS ctn_no,
+                       MIN(dimension_h) AS dimension_h,
+                       MIN(dimension_w) AS dimension_w,
+                       MIN(dimension_l) AS dimension_l
+                FROM packing_list_workorder_items
+                WHERE form01_id = %s AND ctn_no IS NOT NULL
+                GROUP BY workorderno
+                """,
+                (form01_id,),
+            )
+            rows = cursor.fetchall()
+            return {
+                str(r['workorderno']): (
+                    r.get('ctn_no'),
+                    r.get('dimension_h'),
+                    r.get('dimension_w'),
+                    r.get('dimension_l'),
+                )
+                for r in rows
+                if r.get('workorderno')
+            }
+    finally:
+        conn.close()
+
+
+def _saved_rows_stale_vs_workorder_ctn(form01_id: int, saved_rows: List[Dict[str, Any]]) -> bool:
+    """True when saved final rows CTN/dims do not match current workorder CTN allocation."""
+    wo_sig = _workorder_ctn_signature(form01_id)
+    if not wo_sig:
+        return False
+
+    # Aggregate per-WO using MIN(ctn_number) to mirror _workorder_ctn_signature's
+    # SQL MIN(ctn_no) ... GROUP BY workorderno. Skipping NULL-ctn rows (orphans)
+    # and keeping the row with the smallest ctn_number prevents false "stale"
+    # results on multi-CTN workorders where the iteration order would otherwise
+    # leave saved_sig holding a higher CTN number or a NULL from an orphan row.
+    saved_sig: Dict[str, Tuple[Any, Any, Any, Any]] = {}
+    for row in saved_rows:
+        wo = row.get('workorderno')
+        if not wo:
+            continue
+        ctn = row.get('ctn_number')
+        if ctn is None:
+            continue
+        key = str(wo)
+        existing = saved_sig.get(key)
+        if existing is None or ctn < existing[0]:
+            saved_sig[key] = (
+                ctn,
+                row.get('dimension_h'),
+                row.get('dimension_w'),
+                row.get('dimension_l'),
+            )
+
+    if set(wo_sig.keys()) != set(saved_sig.keys()):
+        return True
+
+    for wo, expected in wo_sig.items():
+        saved = saved_sig.get(wo)
+        if saved is None:
+            return True
+        for exp_val, sav_val in zip(expected, saved):
+            try:
+                if exp_val is None and sav_val is None:
+                    continue
+                if exp_val is None or sav_val is None:
+                    return True
+                if float(exp_val) != float(sav_val):
+                    return True
+            except (TypeError, ValueError):
+                if str(exp_val) != str(sav_val):
+                    return True
+    return False
+
+
+def _delete_saved_final_rows(form01_id: int) -> int:
+    conn = get_packinglist_connection()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM packing_list_final_rows WHERE form01_id = %s",
+                (form01_id,),
+            )
+            deleted = cursor.rowcount
+            conn.commit()
+            return deleted
+    finally:
+        conn.close()
+
+
 def _fetch_saved_rows(form01_id: int) -> List[Dict[str, Any]]:
     conn = get_packinglist_connection()
     try:
@@ -1211,7 +1498,7 @@ def _fetch_saved_rows(form01_id: int) -> List[Dict[str, Any]]:
                     created_at, updated_at
                 FROM packing_list_final_rows
                 WHERE form01_id = %s
-                ORDER BY ctn_number ASC, id ASC
+                ORDER BY ctn_number ASC, workorderno ASC, id ASC
                 """,
                 (form01_id,)
             )
@@ -1316,18 +1603,29 @@ def get_final_packing_list(form01_id: int) -> Dict[str, Any]:
             print(f"⚠️  CTN allocation exists in database ({ctn_count} items) but saved rows don't have CTN data")
             print(f"🗑️  Deleting saved rows and rebuilding from workorder items to include CTN data...")
             try:
-                conn = get_packinglist_connection()
-                try:
-                    with conn.cursor() as cursor:
-                        cursor.execute("DELETE FROM packing_list_final_rows WHERE form01_id = %s", (form01_id,))
-                        conn.commit()
-                        print(f"✅ Deleted {cursor.rowcount} saved rows without CTN data")
-                finally:
-                    conn.close()
+                deleted = _delete_saved_final_rows(form01_id)
+                print(f"✅ Deleted {deleted} saved rows without CTN data")
             except Exception as e:
                 print(f"⚠️  Error deleting saved rows: {e}")
             print(f"🔄 Rebuilding from workorder items to include CTN data...")
             return build_packing_list_preview(form01_id)
+
+        if has_ctn_allocation and _saved_rows_stale_vs_workorder_ctn(form01_id, saved_rows):
+            print(f"⚠️  Saved final rows are out of date vs workorder CTN allocation")
+            print(f"🗑️  Deleting stale saved rows and rebuilding from workorder items...")
+            try:
+                deleted = _delete_saved_final_rows(form01_id)
+                print(f"✅ Deleted {deleted} stale saved rows")
+            except Exception as e:
+                print(f"⚠️  Error deleting saved rows: {e}")
+            return build_packing_list_preview(form01_id)
+
+        from Packing.services.workorder_service_clean import has_duplicate_workorder_size_rows
+        if has_ctn_allocation and has_duplicate_workorder_size_rows(form01_id):
+            print(
+                "⚠️  Duplicate WO/size rows in workorder items — "
+                "final list may show wrong qty; re-allocate CTN to fix"
+            )
         
         # Check if saved rows are missing critical data
         missing_data_count = sum(1 for row in saved_rows if not row.get('product_code') or not row.get('wo_color'))
@@ -1399,7 +1697,86 @@ def get_final_packing_list(form01_id: int) -> Dict[str, Any]:
         }
     
     print(f"📋 No saved rows found, building preview from workorder items...")
-    return build_packing_list_preview(form01_id)
+    result = build_packing_list_preview(form01_id)
+    try:
+        from Packing.services.workorder_service_clean import has_duplicate_workorder_size_rows
+        if has_duplicate_workorder_size_rows(form01_id):
+            result['ctn_warning'] = (
+                'Packing quantities may be wrong (duplicate size rows). '
+                'Click Re-allocate CTN to refresh.'
+            )
+    except Exception:
+        pass
+    return result
+
+
+def get_ctn_allocation_status_data(form01_id: int) -> Dict[str, Any]:
+    """CTN allocation status for a form01 (used by combined load endpoint)."""
+    conn = get_packinglist_connection()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT
+                    COUNT(*) as total_items,
+                    COUNT(ctn_no) as allocated_items,
+                    MAX(ctn_no) as max_ctn
+                FROM packing_list_workorder_items
+                WHERE form01_id = %s
+                """,
+                (form01_id,),
+            )
+            result = cursor.fetchone()
+
+            if not result or result['total_items'] == 0:
+                return {
+                    "has_allocation": False,
+                    "total_items": 0,
+                    "allocated_items": 0,
+                    "total_ctns": 0,
+                    "message": "No work order items found",
+                }
+
+            total_items = result['total_items']
+            allocated_items = result['allocated_items'] or 0
+            max_ctn = result['max_ctn'] or 0
+            has_allocation = allocated_items > 0
+
+            return {
+                "has_allocation": has_allocation,
+                "total_items": total_items,
+                "allocated_items": allocated_items,
+                "total_ctns": max_ctn,
+                "message": (
+                    f"{max_ctn} cartons allocated"
+                    if has_allocation
+                    else "CTN not allocated yet"
+                ),
+            }
+    finally:
+        conn.close()
+
+
+def get_final_packing_list_full(form01_id: int) -> Dict[str, Any]:
+    """Single payload for final view: rows, summary, carton, shipping, CTN status."""
+    from Packing.services.master_lookup_service import master_cache_scope
+
+    with master_cache_scope():
+        with preview_cache_scope():
+            packing_list = get_final_packing_list(form01_id)
+            rows = packing_list.get("rows", [])
+            size_columns = packing_list.get("size_columns", [])
+            carton_details = _build_carton_details_from_rows(rows)
+            return {
+                "rows": rows,
+                "size_columns": size_columns,
+                "has_saved_data": packing_list.get("has_saved_data", False),
+                "item_options": packing_list.get("item_options", []),
+                "summary": _build_summary_from_rows(rows, size_columns),
+                "carton_details": carton_details,
+                "shipping_details": get_shipping_details(form01_id, carton_details),
+                "ctn_status": get_ctn_allocation_status_data(form01_id),
+            }
 
 
 def _enrich_saved_rows_with_workorder_details(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -1563,7 +1940,6 @@ def calculate_summary(form01_id: int) -> Dict[str, Any]:
     saved_rows = _fetch_saved_rows(form01_id)
 
     if not saved_rows:
-        # If no saved data, build preview and use that
         preview_data = build_packing_list_preview(form01_id)
         rows = preview_data.get('rows', [])
         size_columns = preview_data.get('size_columns', [])
@@ -1575,10 +1951,17 @@ def calculate_summary(form01_id: int) -> Dict[str, Any]:
         size_columns = _sort_sizes(list(size_set))
         rows = [_format_row(row, size_columns) for row in saved_rows]
 
+    return _build_summary_from_rows(rows, size_columns)
+
+
+def _build_summary_from_rows(
+    rows: List[Dict[str, Any]],
+    size_columns: List[str],
+) -> Dict[str, Any]:
     if not rows:
         return {
             'summary': [],
-            'size_columns': [],
+            'size_columns': size_columns or [],
             'total_summary': {
                 'total_ctn': 0,
                 'total_gw': 0,
@@ -1687,33 +2070,29 @@ def calculate_summary(form01_id: int) -> Dict[str, Any]:
     }
 
 
+def _rows_for_summary_and_carton(form01_id: int) -> List[Dict[str, Any]]:
+    """Rows for summary/carton tables — saved final rows, or CTN preview with weights."""
+    saved_rows = _fetch_saved_rows(form01_id)
+    if saved_rows:
+        _normalize_saved_ctn(saved_rows)
+        size_set = set()
+        for row in saved_rows:
+            size_set.update(row.get('size_data', {}).keys())
+        size_columns = _sort_sizes(list(size_set))
+        return [_format_row(row, size_columns) for row in saved_rows]
+    preview_data = build_packing_list_preview(form01_id)
+    return preview_data.get('rows', [])
+
+
 def calculate_carton_details(form01_id: int) -> Dict[str, Any]:
     """
     Calculate Number of Carton table data grouped by dimensions
-
-    Returns:
-    {
-        'carton_details': [
-            {
-                'number_of_carton': 3,
-                'gw_kgs': 5.25,
-                'nw_kgs': 4.35,
-                'dimension_h': 20,
-                'dimension_w': 25,
-                'dimension_l': 30,
-                'volume_cbm': 0.05
-            },
-            ...
-        ],
-        'total': {
-            'number_of_carton': 6,
-            'gw_kgs': 14.7,
-            'nw_kgs': 12.3,
-            'volume_cbm': 0.14
-        }
-    }
     """
-    rows = _fetch_saved_rows(form01_id)
+    rows = _rows_for_summary_and_carton(form01_id)
+    return _build_carton_details_from_rows(rows)
+
+
+def _build_carton_details_from_rows(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     if not rows:
         return {
             'carton_details': [],
@@ -1766,18 +2145,19 @@ def calculate_carton_details(form01_id: int) -> Dict[str, Any]:
         dimension_groups[dim_key]['dimension_w'] = dim_w
         dimension_groups[dim_key]['dimension_l'] = dim_l
 
-        # Sum weights for this dimension group
-        gross_weight = row.get('gross_weight', 0) or 0
-        net_weight = row.get('net_weight', 0) or 0
-
-        # Convert Decimal to float
-        if hasattr(gross_weight, '__float__'):
-            gross_weight = float(gross_weight)
-        if hasattr(net_weight, '__float__'):
-            net_weight = float(net_weight)
-
-        dimension_groups[dim_key]['gross_weight'] += gross_weight
-        dimension_groups[dim_key]['net_weight'] += net_weight
+        # Sum weights once per CTN (only first row per carton has gross/net)
+        if ctn_number and ctn_number not in dimension_groups[dim_key].get('ctn_weights_seen', set()):
+            if 'ctn_weights_seen' not in dimension_groups[dim_key]:
+                dimension_groups[dim_key]['ctn_weights_seen'] = set()
+            dimension_groups[dim_key]['ctn_weights_seen'].add(ctn_number)
+            gross_weight = row.get('gross_weight', 0) or 0
+            net_weight = row.get('net_weight', 0) or 0
+            if hasattr(gross_weight, '__float__'):
+                gross_weight = float(gross_weight)
+            if hasattr(net_weight, '__float__'):
+                net_weight = float(net_weight)
+            dimension_groups[dim_key]['gross_weight'] += gross_weight
+            dimension_groups[dim_key]['net_weight'] += net_weight
 
     # Format carton details data
     carton_details = []
@@ -1837,15 +2217,6 @@ def delete_saved_packing_list(form01_id: int) -> int:
             return deleted
     finally:
         conn.close()
-
-
-# Inner box empty weights in grams (per box) - fixed per inner box type
-INNER_BOX_EMPTY_WEIGHT_GM = {
-    'Small': 0.5,
-    'Kandy': 1.0,
-    'Bodyline': 1.5,
-    'Large': 2.0,
-}
 
 
 def _product_code_for_label_lookup(product_code: str, wo_color: Optional[str] = None) -> str:
@@ -1931,8 +2302,16 @@ def _get_label_weight_from_master(product_code: str, item_type: str, cursor) -> 
     return None
 
 
-def _get_inner_box_empty_weight_gm(inner_box_type: Optional[str]) -> float:
-    """Get empty weight in grams for inner box type. Returns 0 if unknown."""
+def _get_inner_box_empty_weight_gm(
+    inner_box_type: Optional[str],
+    packing_list_master_id: Optional[int] = None,
+    cursor=None,
+) -> float:
+    """Get empty weight in grams for inner box / roll type."""
+    if cursor is not None:
+        return get_inner_packaging_empty_weight_gm(
+            inner_box_type, packing_list_master_id, cursor
+        )
     if not inner_box_type:
         return 0.0
     key = str(inner_box_type).strip()
@@ -1943,22 +2322,26 @@ def _calculate_gross_weight_for_ctn(
     form01_id: int,
     ctn_number: Optional[Any],
     outer_box_weight_kg: float,
-    cursor
+    cursor,
+    per_label_weight_gm: Optional[float] = None,
 ) -> Optional[float]:
     """
     Calculate gross weight (kg) for a CTN using (CTN same = all work orders in that CTN):
-    Gross Weight = (grand_total sum * label_weight) + (inner_box_empty_weight * inner_box_count) + outer_box_weight
+    Gross Weight = (label weight) + (inner packaging weight) + outer_box_weight
 
     Formula breakdown:
-    1. (grand_total sum * label_weight) = sum of (wo_quantity * label_weight) for all items in CTN
-    2. (inner_box_empty_weight * inner_box_count) = sum for all items in CTN
-    3. outer_box_weight = weight of outer box in kg
+    1. Label weight (g) = sum of (wo_quantity * label_weight per label) for all items in CTN
+    2. Inner packaging (g):
+       - PFL / Heatseal Box: inner_box_empty_weight (fixed by type) * inner_box_count
+       - Heatseal Roll: none — roll weight is already in step 1 (label qty × per-label weight)
+    3. outer_box_weight = weight of outer carton in kg (from master, stored on WO item)
+    Net Weight = Gross Weight - outer_box_weight
     """
     if ctn_number is None:
         return None
     cursor.execute(
         """
-        SELECT wo_quantity, label_weight, inner_box_type, inner_box_count
+        SELECT wo_quantity, label_weight, inner_box_type, inner_box_count, packing_list_master_id
         FROM packing_list_workorder_items
         WHERE form01_id = %s AND ctn_no = %s
         """,
@@ -1972,10 +2355,14 @@ def _calculate_gross_weight_for_ctn(
     inner_box_weight_gm = 0.0
     for r in rows:
         qty = float(r.get('wo_quantity') or 0)
-        lw = float(r.get('label_weight') or 0) if r.get('label_weight') is not None else 0.0
+        if per_label_weight_gm is not None:
+            lw = float(per_label_weight_gm)
+        else:
+            lw = float(r.get('label_weight') or 0) if r.get('label_weight') is not None else 0.0
         label_weight_gm += qty * lw
         inner_box_type = r.get('inner_box_type')
-        inner_box_ew = _get_inner_box_empty_weight_gm(inner_box_type)
+        master_id = r.get('packing_list_master_id')
+        inner_box_ew = _get_inner_box_empty_weight_gm(inner_box_type, master_id, cursor)
         inner_count = float(r.get('inner_box_count') or 0)
         inner_box_weight_gm += inner_count * inner_box_ew
 
@@ -2037,34 +2424,33 @@ def _update_workorder_items_with_ctn_dimensions(form01_id: int, rows: List[Dict[
         if workorderno and item_type:
             wo_item_type_map[str(workorderno).strip()] = (item_type, product_code or '')
 
-    # Update packing_list_workorder_items with CTN and dimensions (only if we have CTN data)
+    # Update dimensions on items already assigned to each CTN (do not overwrite ctn_no — breaks per-size allocation)
     if ctn_dimension_map:
         update_query = """
             UPDATE packing_list_workorder_items
-            SET ctn_no = %s,
-                dimension_h = %s,
+            SET dimension_h = %s,
                 dimension_w = %s,
                 dimension_l = %s,
                 outer_box_type = %s,
                 updated_at = NOW()
-            WHERE form01_id = %s AND workorderno = %s
+            WHERE form01_id = %s AND workorderno = %s AND ctn_no = %s
         """
         updated_count = 0
         for (workorderno, ctn_number), dimensions in ctn_dimension_map.items():
             cursor.execute(
                 update_query,
                 (
-                    ctn_number,
                     dimensions['dimension_h'],
                     dimensions['dimension_w'],
                     dimensions['dimension_l'],
                     dimensions['outer_box_type'],
                     form01_id,
-                    workorderno
+                    workorderno,
+                    ctn_number,
                 )
             )
             updated_count += cursor.rowcount
-        print(f"   [OK] Updated {updated_count} items in packing_list_workorder_items with CTN and dimensions")
+        print(f"   [OK] Updated {updated_count} items in packing_list_workorder_items with dimensions")
     else:
         print(f"   [WARN] No CTN/dimension data to update (skipping dimension update)")
 
@@ -2168,9 +2554,127 @@ def _fetch_outer_box_weights_by_form01(form01_id: int) -> Dict[str, float]:
         conn.close()
 
 
+def preview_ctn_weights_for_workorder(
+    form01_id: int,
+    workorderno: str,
+    item_type: str,
+    product_code: Optional[str] = None,
+    wo_color: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Preview gross/net weight per CTN using Label Weight Master (per_weight × label qty).
+    Works for any form01_id / work order — no save required.
+    """
+    wo = str(workorderno or '').strip()
+    it = str(item_type or '').strip()
+    if not wo or not it:
+        return {'success': False, 'message': 'workorderno and item_type are required'}
+
+    conn = get_packinglist_connection()
+    try:
+        with conn.cursor() as cursor:
+            pc = product_code
+            if not pc:
+                cursor.execute(
+                    """
+                    SELECT product_code, wo_color
+                    FROM packing_list_workorder_items
+                    WHERE form01_id = %s AND workorderno = %s
+                    LIMIT 1
+                    """,
+                    (form01_id, wo),
+                )
+                row = cursor.fetchone()
+                if row:
+                    pc = row.get('product_code')
+                    wo_color = wo_color or row.get('wo_color')
+
+            lookup_pc = _product_code_for_label_lookup(pc or '', wo_color)
+            per_weight = _get_label_weight_from_master(lookup_pc or pc or '', it, cursor)
+            if per_weight is None:
+                return {
+                    'success': False,
+                    'message': (
+                        f'No per_weight in Label Weight Master for reference '
+                        f'"{lookup_pc or pc}" and label type "{it}"'
+                    ),
+                    'product_code': lookup_pc or pc,
+                    'item_type': it,
+                }
+
+            cursor.execute(
+                """
+                SELECT DISTINCT ctn_no, outer_box_weight
+                FROM packing_list_workorder_items
+                WHERE form01_id = %s AND workorderno = %s AND ctn_no IS NOT NULL
+                ORDER BY ctn_no
+                """,
+                (form01_id, wo),
+            )
+            ctn_rows = cursor.fetchall()
+            if not ctn_rows:
+                return {
+                    'success': False,
+                    'message': 'CTN not allocated yet — allocate CTN before calculating weights',
+                    'per_weight': float(per_weight),
+                }
+
+            weights_by_ctn: Dict[Any, Dict[str, float]] = {}
+            for ctn_row in ctn_rows:
+                ctn_no = ctn_row['ctn_no']
+                outer_kg = float(ctn_row.get('outer_box_weight') or 0)
+                gross = _calculate_gross_weight_for_ctn(
+                    form01_id, ctn_no, outer_kg, cursor,
+                    per_label_weight_gm=float(per_weight),
+                )
+                if gross is not None:
+                    weights_by_ctn[ctn_no] = {
+                        'gross_weight': round(gross, 2),
+                        'net_weight': round(max(0.0, gross - outer_kg), 2),
+                    }
+
+            return {
+                'success': True,
+                'per_weight': float(per_weight),
+                'product_code': lookup_pc or pc,
+                'item_type': it,
+                'weights_by_ctn': weights_by_ctn,
+            }
+    finally:
+        conn.close()
+
+
 def save_final_packing_list(form01_id: int, rows: List[Dict[str, Any]]) -> int:
     if not rows:
         return 0
+
+    conn = get_packinglist_connection()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT DISTINCT workorderno, product_code
+                FROM packing_list_workorder_items
+                WHERE form01_id = %s
+                """,
+                (form01_id,),
+            )
+            wo_rows = cursor.fetchall() or []
+    finally:
+        conn.close()
+
+    rfid_wos = sorted({
+        r['workorderno'] for r in wo_rows
+        if r.get('workorderno')
+        and is_rfid_allocation(form01_id, r.get('product_code') or '')
+    })
+    if rfid_wos:
+        missing = get_workorders_missing_flds(rfid_wos)
+        if missing:
+            raise ValueError(
+                'RFID work orders require FLDS colour/size data. '
+                f'Missing FLDS rows for: {", ".join(missing)}'
+            )
 
     # Group rows by CTN to identify first row of each CTN
     # Only the first row of each CTN should have net_weight and gross_weight
@@ -2268,7 +2772,9 @@ def save_final_packing_list(form01_id: int, rows: List[Dict[str, Any]]) -> int:
                     insert_query,
                     (
                         form01_id,
-                        row.get('header_id'),
+                        _resolve_header_id(
+                            form01_id, row.get('workorderno'), cursor, row.get('header_id')
+                        ),
                         row.get('workorderno'),
                         row.get('main_workorder_no'),  # Added main_workorder_no
                         row.get('ctn_number'),
@@ -2346,7 +2852,7 @@ def _add_summary_sections(wb, ws, form01_id: int, form01_data: Dict, start_row: 
 
     # Get carton details and shipping details
     carton_data = calculate_carton_details(form01_id)
-    shipping_details = get_shipping_details(form01_id)
+    shipping_details = get_shipping_details(form01_id, carton_data)
 
     # Get summary data grouped by item_type
     summary_data = calculate_summary(form01_id)
@@ -2362,8 +2868,8 @@ def _add_summary_sections(wb, ws, form01_id: int, form01_data: Dict, start_row: 
     summary_cell.border = thin_border
     current_row += 1
 
-    # Summary table headers - Correct format: REFERENCE, CTN, GW, NW, TOTAL
-    summary_headers = ["REFERENCE", "CTN", "GW", "NW", "TOTAL"]
+    # Summary table headers — first column shows item type values (e.g. CARE LABEL)
+    summary_headers = ["Item", "CTN", "GW", "NW", "TOTAL"]
     for col_idx, header in enumerate(summary_headers, start=1):
         cell = ws.cell(row=current_row, column=col_idx)
         cell.value = header
@@ -2375,7 +2881,7 @@ def _add_summary_sections(wb, ws, form01_id: int, form01_data: Dict, start_row: 
 
     # Summary data rows - grouped by item_type
     for item in summary_items:
-        # REFERENCE (item_type)
+        # Item (item_type e.g. CARE LABEL)
         ws.cell(row=current_row, column=1).value = item.get('reference', '')
         ws.cell(row=current_row, column=1).font = bold_font if item.get('reference') == 'TOTAL' else Font(size=10)
         ws.cell(row=current_row, column=1).alignment = Alignment(horizontal='left', vertical='center')
@@ -2420,7 +2926,7 @@ def _add_summary_sections(wb, ws, form01_id: int, form01_data: Dict, start_row: 
     current_row += 1
 
     # Carton table headers
-    carton_headers = ["Number of Carton", "GW (KGS)", "NW (KGS)", "Dimension H (CM)", "Dimension W (CM)", "Dimension L (CM)", "Volume (CBM)"]
+    carton_headers = ["Number of Carton", "GW (KGS)", "NW (KGS)", "L (CM)", "W (CM)", "H (CM)", "Volume (CBM)"]
     for col_idx, header in enumerate(carton_headers, start=1):
         cell = ws.cell(row=current_row, column=col_idx)
         cell.value = header
@@ -2444,7 +2950,7 @@ def _add_summary_sections(wb, ws, form01_id: int, form01_data: Dict, start_row: 
         ws.cell(row=current_row, column=3).alignment = Alignment(horizontal='center', vertical='center')
         ws.cell(row=current_row, column=3).border = thin_border
 
-        ws.cell(row=current_row, column=4).value = carton.get('dimension_h', '')
+        ws.cell(row=current_row, column=4).value = carton.get('dimension_l', '')
         ws.cell(row=current_row, column=4).alignment = Alignment(horizontal='center', vertical='center')
         ws.cell(row=current_row, column=4).border = thin_border
 
@@ -2452,7 +2958,7 @@ def _add_summary_sections(wb, ws, form01_id: int, form01_data: Dict, start_row: 
         ws.cell(row=current_row, column=5).alignment = Alignment(horizontal='center', vertical='center')
         ws.cell(row=current_row, column=5).border = thin_border
 
-        ws.cell(row=current_row, column=6).value = carton.get('dimension_l', '')
+        ws.cell(row=current_row, column=6).value = carton.get('dimension_h', '')
         ws.cell(row=current_row, column=6).alignment = Alignment(horizontal='center', vertical='center')
         ws.cell(row=current_row, column=6).border = thin_border
 
@@ -2612,6 +3118,13 @@ def _add_summary_sections(wb, ws, form01_id: int, form01_data: Dict, start_row: 
 
 def export_final_packing_list(form01_id: int) -> FileResponse:
     """Export final packing list with custom formatting and company header"""
+    from Packing.services.master_lookup_service import master_cache_scope
+
+    with master_cache_scope(), preview_cache_scope():
+        return _export_final_packing_list_impl(form01_id)
+
+
+def _export_final_packing_list_impl(form01_id: int) -> FileResponse:
     # Get packing list data
     data = get_final_packing_list(form01_id)
     if not data['rows']:
@@ -2955,7 +3468,10 @@ def _build_packing_list_table(wb, ws, data, start_row, form01_id, form01_data):
     )
 
 
-def get_shipping_details(form01_id: int) -> Dict[str, Any]:
+def get_shipping_details(
+    form01_id: int,
+    carton_data: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """
     Get shipping details from packing_list_form01 table and carton details
     Returns:
@@ -2970,7 +3486,6 @@ def get_shipping_details(form01_id: int) -> Dict[str, Any]:
     conn = get_packinglist_connection()
     try:
         with conn.cursor() as cursor:
-            # Get form01 data
             cursor.execute("""
                 SELECT
                     shipping_mode,
@@ -2995,10 +3510,9 @@ def get_shipping_details(form01_id: int) -> Dict[str, Any]:
                     'payment_terms': None
                 }
 
-            # Get carton details for CBM and NO.CTN
-            carton_data = calculate_carton_details(form01_id)
+            if carton_data is None:
+                carton_data = calculate_carton_details(form01_id)
 
-            # Format vessel_date to string if it exists
             vessel_date = form_data.get('vessel_date')
             if vessel_date:
                 vessel_date = vessel_date.strftime('%d/%m/%Y') if hasattr(vessel_date, 'strftime') else str(vessel_date)

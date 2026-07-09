@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { API_ENDPOINTS } from '../../config/api';
+import { PORTAL_COLORS, portalPageStyle } from '../../styles/portalTheme';
 
 const CleanRegistrationForm = ({ onRegistrationSuccess, onSwitchToLogin }) => {
   const navigate = useNavigate();
@@ -156,88 +157,84 @@ const CleanRegistrationForm = ({ onRegistrationSuccess, onSwitchToLogin }) => {
     }
   };
 
+  const fieldStyle = {
+    width: '100%',
+    padding: '12px 16px',
+    border: `1px solid ${PORTAL_COLORS.border}`,
+    borderRadius: '8px',
+    fontSize: '15px',
+    outline: 'none',
+    transition: 'border-color 0.2s, box-shadow 0.2s',
+    boxSizing: 'border-box',
+    background: PORTAL_COLORS.surface,
+    color: PORTAL_COLORS.textPrimary,
+  };
+
+  const handleFieldFocus = (e) => {
+    e.target.style.borderColor = PORTAL_COLORS.borderFocus;
+    e.target.style.boxShadow = '0 0 0 3px rgba(21, 101, 192, 0.12)';
+  };
+
+  const handleFieldBlur = (e) => {
+    e.target.style.borderColor = PORTAL_COLORS.border;
+    e.target.style.boxShadow = 'none';
+  };
+
   return (
     <div style={{
-      minHeight: '100vh',
-      background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+      ...portalPageStyle,
       display: 'flex',
+      flexDirection: 'column',
       alignItems: 'center',
       justifyContent: 'center',
-      padding: '20px',
-      fontFamily: 'Inter, system-ui, sans-serif'
+      padding: '24px',
     }}>
       <div style={{
         width: '100%',
-        maxWidth: '500px',
-        background: 'white',
-        borderRadius: '20px',
-        boxShadow: '0 20px 40px rgba(0,0,0,0.1)',
-        padding: '40px',
-        border: '1px solid rgba(255,255,255,0.2)'
+        maxWidth: '480px',
+        background: PORTAL_COLORS.surface,
+        borderRadius: '12px',
+        boxShadow: PORTAL_COLORS.shadow,
+        border: `1px solid ${PORTAL_COLORS.border}`,
+        overflow: 'hidden',
       }}>
-        {/* Header */}
-        <div style={{ textAlign: 'center', marginBottom: '30px' }}>
+        <div style={{
+          background: PORTAL_COLORS.headerBg,
+          padding: '28px 32px 24px',
+          textAlign: 'center',
+        }}>
           <div style={{
-            width: '60px',
-            height: '60px',
-            background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-            borderRadius: '15px',
-            margin: '0 auto 20px',
+            width: '52px',
+            height: '52px',
+            background: PORTAL_COLORS.primary,
+            borderRadius: '10px',
+            margin: '0 auto 16px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            boxShadow: '0 10px 20px rgba(102, 126, 234, 0.3)'
           }}>
-            <svg width="24" height="24" fill="white" viewBox="0 0 24 24">
+            <svg width="26" height="26" fill="white" viewBox="0 0 24 24">
               <path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/>
             </svg>
           </div>
           <h1 style={{
-            fontSize: '28px',
-            fontWeight: '700',
-            color: '#1f2937',
-            margin: '0 0 8px 0'
+            fontSize: '24px',
+            fontWeight: '600',
+            color: '#FFFFFF',
+            margin: '0 0 6px 0',
           }}>
             Create Account
           </h1>
           <p style={{
-            color: '#6b7280',
-            margin: '0 0 12px 0',
-            fontSize: '16px'
+            color: 'rgba(255,255,255,0.75)',
+            margin: 0,
+            fontSize: '14px',
           }}>
             Join the Dashboard Portal
           </p>
-          <div style={{
-            display: 'flex',
-            gap: '8px',
-            justifyContent: 'center',
-            flexWrap: 'wrap',
-            marginTop: '8px'
-          }}>
-            <span style={{
-              background: '#e0e7ff',
-              color: '#4338ca',
-              padding: '4px 12px',
-              borderRadius: '12px',
-              fontSize: '12px',
-              fontWeight: '600'
-            }}>
-              📊 Reporting
-            </span>
-            <span style={{
-              background: '#dcfce7',
-              color: '#166534',
-              padding: '4px 12px',
-              borderRadius: '12px',
-              fontSize: '12px',
-              fontWeight: '600'
-            }}>
-              📦 Packing
-            </span>
-          </div>
         </div>
 
-        {/* Form */}
+        <div style={{ padding: '32px' }}>
         <form onSubmit={handleRegistration} style={{ marginBottom: '20px' }}>
           {/* Name Field */}
           <div style={{ marginBottom: '20px' }}>
@@ -257,24 +254,9 @@ const CleanRegistrationForm = ({ onRegistrationSuccess, onSwitchToLogin }) => {
               value={formData.name}
               onChange={handleInputChange}
               placeholder="Enter your full name"
-              style={{
-                width: '100%',
-                padding: '12px 16px',
-                border: '2px solid #e5e7eb',
-                borderRadius: '12px',
-                fontSize: '16px',
-                outline: 'none',
-                transition: 'all 0.2s',
-                boxSizing: 'border-box'
-              }}
-              onFocus={(e) => {
-                e.target.style.borderColor = '#667eea';
-                e.target.style.boxShadow = '0 0 0 3px rgba(102, 126, 234, 0.1)';
-              }}
-              onBlur={(e) => {
-                e.target.style.borderColor = '#e5e7eb';
-                e.target.style.boxShadow = 'none';
-              }}
+              style={fieldStyle}
+              onFocus={handleFieldFocus}
+              onBlur={handleFieldBlur}
             />
           </div>
 
@@ -296,24 +278,9 @@ const CleanRegistrationForm = ({ onRegistrationSuccess, onSwitchToLogin }) => {
               value={formData.email}
               onChange={handleInputChange}
               placeholder="Enter your email address"
-              style={{
-                width: '100%',
-                padding: '12px 16px',
-                border: '2px solid #e5e7eb',
-                borderRadius: '12px',
-                fontSize: '16px',
-                outline: 'none',
-                transition: 'all 0.2s',
-                boxSizing: 'border-box'
-              }}
-              onFocus={(e) => {
-                e.target.style.borderColor = '#667eea';
-                e.target.style.boxShadow = '0 0 0 3px rgba(102, 126, 234, 0.1)';
-              }}
-              onBlur={(e) => {
-                e.target.style.borderColor = '#e5e7eb';
-                e.target.style.boxShadow = 'none';
-              }}
+              style={fieldStyle}
+              onFocus={handleFieldFocus}
+              onBlur={handleFieldBlur}
             />
           </div>
 
@@ -335,24 +302,9 @@ const CleanRegistrationForm = ({ onRegistrationSuccess, onSwitchToLogin }) => {
               value={formData.password}
               onChange={handleInputChange}
               placeholder="Enter your password (min. 6 characters)"
-              style={{
-                width: '100%',
-                padding: '12px 16px',
-                border: '2px solid #e5e7eb',
-                borderRadius: '12px',
-                fontSize: '16px',
-                outline: 'none',
-                transition: 'all 0.2s',
-                boxSizing: 'border-box'
-              }}
-              onFocus={(e) => {
-                e.target.style.borderColor = '#667eea';
-                e.target.style.boxShadow = '0 0 0 3px rgba(102, 126, 234, 0.1)';
-              }}
-              onBlur={(e) => {
-                e.target.style.borderColor = '#e5e7eb';
-                e.target.style.boxShadow = 'none';
-              }}
+              style={fieldStyle}
+              onFocus={handleFieldFocus}
+              onBlur={handleFieldBlur}
             />
           </div>
 
@@ -372,25 +324,9 @@ const CleanRegistrationForm = ({ onRegistrationSuccess, onSwitchToLogin }) => {
               required
               value={formData.department_id}
               onChange={handleInputChange}
-              style={{
-                width: '100%',
-                padding: '12px 16px',
-                border: '2px solid #e5e7eb',
-                borderRadius: '12px',
-                fontSize: '16px',
-                outline: 'none',
-                transition: 'all 0.2s',
-                boxSizing: 'border-box',
-                backgroundColor: 'white'
-              }}
-              onFocus={(e) => {
-                e.target.style.borderColor = '#667eea';
-                e.target.style.boxShadow = '0 0 0 3px rgba(102, 126, 234, 0.1)';
-              }}
-              onBlur={(e) => {
-                e.target.style.borderColor = '#e5e7eb';
-                e.target.style.boxShadow = 'none';
-              }}
+              style={fieldStyle}
+              onFocus={handleFieldFocus}
+              onBlur={handleFieldBlur}
             >
               <option value="">Select your department</option>
               {departments.map(dept => (
@@ -417,25 +353,9 @@ const CleanRegistrationForm = ({ onRegistrationSuccess, onSwitchToLogin }) => {
               value={selectedRoleId}
               onChange={handleInputChange}
               required
-              style={{
-                width: '100%',
-                padding: '12px 16px',
-                border: '2px solid #e5e7eb',
-                borderRadius: '12px',
-                fontSize: '16px',
-                outline: 'none',
-                transition: 'all 0.2s',
-                boxSizing: 'border-box',
-                backgroundColor: 'white'
-              }}
-              onFocus={(e) => {
-                e.target.style.borderColor = '#667eea';
-                e.target.style.boxShadow = '0 0 0 3px rgba(102, 126, 234, 0.1)';
-              }}
-              onBlur={(e) => {
-                e.target.style.borderColor = '#e5e7eb';
-                e.target.style.boxShadow = 'none';
-              }}
+              style={fieldStyle}
+              onFocus={handleFieldFocus}
+              onBlur={handleFieldBlur}
             >
               <option value="">Select role</option>
               {roles.map(role => (
@@ -529,14 +449,14 @@ const CleanRegistrationForm = ({ onRegistrationSuccess, onSwitchToLogin }) => {
             style={{
               width: '100%',
               padding: '14px',
-              background: (loading || successMessage) ? '#9ca3af' : 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+              background: (loading || successMessage) ? PORTAL_COLORS.textMuted : PORTAL_COLORS.primary,
               color: 'white',
               border: 'none',
-              borderRadius: '12px',
-              fontSize: '16px',
+              borderRadius: '8px',
+              fontSize: '15px',
               fontWeight: '600',
               cursor: (loading || successMessage) ? 'not-allowed' : 'pointer',
-              transition: 'all 0.2s',
+              transition: 'background 0.2s',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -544,14 +464,12 @@ const CleanRegistrationForm = ({ onRegistrationSuccess, onSwitchToLogin }) => {
             }}
             onMouseEnter={(e) => {
               if (!loading && !successMessage) {
-                e.target.style.transform = 'translateY(-1px)';
-                e.target.style.boxShadow = '0 10px 20px rgba(102, 126, 234, 0.3)';
+                e.target.style.background = PORTAL_COLORS.primaryHover;
               }
             }}
             onMouseLeave={(e) => {
               if (!loading && !successMessage) {
-                e.target.style.transform = 'translateY(0)';
-                e.target.style.boxShadow = 'none';
+                e.target.style.background = PORTAL_COLORS.primary;
               }
             }}
           >
@@ -603,29 +521,25 @@ const CleanRegistrationForm = ({ onRegistrationSuccess, onSwitchToLogin }) => {
           }}
           style={{
             width: '100%',
-            padding: '14px',
-            background: 'white',
-            color: '#667eea',
-            border: '2px solid #667eea',
-            borderRadius: '12px',
-            fontSize: '16px',
+            padding: '12px',
+            background: PORTAL_COLORS.surface,
+            color: PORTAL_COLORS.primary,
+            border: `1px solid ${PORTAL_COLORS.primary}`,
+            borderRadius: '8px',
+            fontSize: '15px',
             fontWeight: '600',
             cursor: 'pointer',
-            transition: 'all 0.2s',
+            transition: 'background 0.2s',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             gap: '8px'
           }}
           onMouseEnter={(e) => {
-            e.target.style.background = '#f3f4f6';
-            e.target.style.transform = 'translateY(-1px)';
-            e.target.style.boxShadow = '0 4px 12px rgba(102, 126, 234, 0.2)';
+            e.target.style.background = PORTAL_COLORS.primaryLight;
           }}
           onMouseLeave={(e) => {
-            e.target.style.background = 'white';
-            e.target.style.transform = 'translateY(0)';
-            e.target.style.boxShadow = 'none';
+            e.target.style.background = PORTAL_COLORS.surface;
           }}
         >
           <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -634,17 +548,17 @@ const CleanRegistrationForm = ({ onRegistrationSuccess, onSwitchToLogin }) => {
           Back to Sign In
         </button>
 
-        {/* Footer */}
-        <div style={{ textAlign: 'center', marginTop: '24px' }}>
-          <p style={{
-            fontSize: '12px',
-            color: '#9ca3af',
-            margin: '0'
-          }}>
-            © 2025 Dashboard Portal - Reporting & Packing Management. All rights reserved.
-          </p>
         </div>
       </div>
+
+      <p style={{
+        fontSize: '12px',
+        color: PORTAL_COLORS.textMuted,
+        marginTop: '24px',
+        textAlign: 'center',
+      }}>
+        © 2025 Dashboard Portal — Reporting & Packing Management
+      </p>
 
       <style>{`
         @keyframes spin {
